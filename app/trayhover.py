@@ -31,6 +31,7 @@ from PySide6.QtCore import QObject, QRect, QTimer, Signal
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication
 
+from trayplace import rect_is_overflow_chevron
 from ui.card import tray_rect_ok
 
 # shellapi.h 里 NOTIFYICONDATA 的回调事件码（仅当系统愿意发时才用得上）
@@ -273,6 +274,9 @@ class TrayHover(QObject):
         self.tray = tray
         self.card = card
         self._rect = QRect()
+        # 矩形 → 是不是「^」箭头的判定缓存。UIA 查询不便宜，位置没变就不重问。
+        self._rect_key: tuple | None = None
+        self._chevron = False
         self._supported = False
         # 用户可以在设置里关掉悬停弹窗（关掉后只认点击）
         self._enabled = True
@@ -361,8 +365,9 @@ class TrayHover(QObject):
             self._rect_stamp = now
             self._refresh_rect()
         if self._rect.isNull():
+            # 矩形拿不到时不算"光标离开"，静音要留着
             if self._hovering:
-                self._leave()
+                self._leave(clear_mute=False)
             return
 
         over = self._rect.adjusted(-1, -1, 1, 1).contains(QCursor.pos())
@@ -372,8 +377,27 @@ class TrayHover(QObject):
             self._leave()
 
     def _enter(self) -> None:
-        """光标进入图标矩形（或被系统事件明确通知）。可重入，幂等。"""
-        if not self._enabled or self._muted or self._hovering:
+        """光标进入图标矩形（或被系统事件明确通知）。可重入，幂等。
+
+        这里有两层状态，必须分开看，混在一起就是"偶尔悬停不弹"的根源：
+
+        * `_muted` —— 用户点托盘把卡片收起来了。这条只能靠光标离开图标
+          解除，否则 450ms 防抖一过卡片又自己冒出来，用户会觉得关不掉。
+          所以它硬拦，连重试都不给。
+        * `_hovering` —— 光标正压在图标上。它只是"位置状态"，不代表
+          "已经弹过"。以前把 `_hovering = True` 写在两个 `return` 之前，
+          于是任何一次被防抖 / 卡片已开 / 全屏挡回来的判断，都会把这个
+          状态锁死：光标只要不离开，之后每次进来都在第一行就被短路，
+          弹窗永远等不到。用户看到的就是"刚才还好好的，这会儿怎么不动了"，
+          非得把鼠标挪开再放回去才好。
+        """
+        if not self._enabled or self._muted:
+            return
+        if self._hovering:
+            # 还压在图标上：条件一旦成立就补弹，别等到光标离开再回来。
+            if self._open.isActive() or not self._openable() or self._quiet():
+                return
+            self._open.start()
             return
         self._hovering = True
         if not self._openable():
@@ -382,9 +406,14 @@ class TrayHover(QObject):
             return
         self._open.start()
 
-    def _leave(self) -> None:
-        """光标离开图标。解除 mute —— 它是"点完还压在图标上"的临时状态。"""
-        self._muted = False
+    def _leave(self, clear_mute: bool = True) -> None:
+        """光标离开图标。解除 mute —— 它是"点完还压在图标上"的临时状态。
+
+        clear_mute=False 用于"矩形暂时拿不到"那条路径：图标被收进「^」、
+        任务栏正在重排的瞬间也会走到这，那不是光标离开，不该顺手解静音。
+        """
+        if clear_mute:
+            self._muted = False
         self._open.stop()
         if not self._hovering:
             return
@@ -413,12 +442,28 @@ class TrayHover(QObject):
 
     # ---------------- 位置 ----------------
     def _refresh_rect(self) -> None:
-        """问系统要图标矩形。拿到的一定是图标本身，不是「^」按钮。"""
+        """问系统要图标矩形。拿到的一定是图标本身，不是「^」按钮。
+
+        图标被收进「显示隐藏的图标」之后，Shell_NotifyIconGetRect 返回的
+        就是那枚箭头自己的矩形（见 trayplace 的说明）。这个矩形尺寸完全
+        合规，只有问 UIA 中心是什么控件才能分辨。不滤掉它，后果是两头都不对：
+        悬在箭头上会莫名弹出卡片，悬在真图标上反而没反应。
+
+        UIA 要跨进程问 Explorer，不能每秒都做 —— 只在矩形发生变化时问一次。
+        位置没变，结论也不会变。
+        """
         try:
             rect = self.tray.geometry()
         except Exception:
             rect = QRect()
         ok = tray_rect_ok(rect)
+        if ok:
+            key = (rect.x(), rect.y(), rect.width(), rect.height())
+            if key != self._rect_key:
+                self._rect_key = key
+                self._chevron = rect_is_overflow_chevron(rect)
+            if self._chevron:
+                ok = False
         self._rect = QRect(rect) if ok else QRect()
         if ok != self._supported:
             self._supported = ok

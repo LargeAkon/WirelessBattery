@@ -141,6 +141,9 @@ def write_app_config(autostart: bool) -> None:
             except Exception:
                 data = {}
         data["autostart"] = bool(autostart)
+        # 清掉"首次查找已完成"的标记：装完第一次启动要重新跑一遍完整查设备。
+        # 升级安装同样适用 —— 换版本后用户第一眼就该看到设备，而不是空卡片。
+        data.pop("first_run_done", None)
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
                         encoding="utf-8")
     except Exception:

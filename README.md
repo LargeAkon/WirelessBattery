@@ -199,6 +199,8 @@ Python 3.10+ and Windows 10 / 11. Use `python main.py --tray` to sit in the tray
 
 Rest the pointer on the tray icon and the card opens. <kbd>Left click</kbd> pins or closes it. <kbd>Right click</kbd> opens the menu.
 
+The first launch after installing runs a **full lookup** once: every read channel, every receiver enumerated, device kinds filled in, and a concrete next step when a receiver answers nothing (Device diagnosis → Add device). The card shows "正在查找附近的外设…" while it runs and swaps in the result when it lands. Later launches only refresh, which reads within the known protocols — an unfamiliar receiver is invisible to it. To run a full lookup again, use **自动查找设备** right under an empty list instead of digging through the menu. The first launch after an upgrade runs the full lookup again.
+
 | Menu | What it does |
 |---|---|
 | Refresh now (立即刷新) | Skip the cooldown and read every channel again |

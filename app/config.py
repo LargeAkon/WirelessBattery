@@ -21,6 +21,9 @@ DEFAULTS = {
     "theme": "dark",            # dark / light
     "glass": True,              # 卡片毛玻璃（关掉就是实底卡片）
     "hover": True,              # 鼠标悬停托盘图标自动弹卡片（关掉只认点击）
+    # 装完第一次启动有没有跑过完整查找。安装器每次写配置都会清掉它，
+    # 所以升级/重装后的第一次启动也会重跑一遍。
+    "first_run_done": False,
     "overrides": {},            # 设备 key -> {"kind":..., "name":...}
 }
 

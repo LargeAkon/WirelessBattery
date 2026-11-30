@@ -505,7 +505,7 @@ class ChipButton(QAbstractButton):
 class GhostButton(QAbstractButton):
     """「设备诊断」这种无边文字按钮，对应原来的 QPushButton#Ghost。"""
 
-    def __init__(self, text: str = "", parent=None):
+    def __init__(self, text: str = "", parent=None, underline: bool = False):
         super().__init__(parent)
         self.setText(text)
         self.setCursor(Qt.PointingHandCursor)
@@ -513,6 +513,9 @@ class GhostButton(QAbstractButton):
         self._hover = False
         self._font = QFont(theme.FONT)
         self._font.setPixelSize(12)
+        # 空态里的入口要靠下划线自证可点：单色体系没有强调色可用，
+        # 静止态若和上面的说明文字同亮度，用户根本不会想到它能点。
+        self._font.setUnderline(underline)
 
     def enterEvent(self, event) -> None:  # noqa: N802
         self._hover = True

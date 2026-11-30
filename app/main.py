@@ -27,7 +27,7 @@ from trayhover import TrayHover                                               # 
 from trayplace import promote_own_tray_icon, rect_is_overflow_chevron         # noqa: E402
 from ui import icons                                                          # noqa: E402
 from ui.card import CardWindow, tray_rect_ok                                  # noqa: E402
-from ui.diag import DiagWindow                                                # noqa: E402
+from ui.diag import AutoDiagWorker, DiagWindow                                # noqa: E402
 
 # 充电时的自动刷新间隔：用户设的 10/15/20 分钟是给"不充电、省电"用的，
 # 充电中电量涨得快，还按原来的节奏卡片会明显落后于厂商驱动（插着电也不怕耗电）。
@@ -105,6 +105,8 @@ class TrayApp:
 
         self.card = CardWindow(self.config)
         self.card.refresh_requested.connect(lambda: self.refresh(manual=True))
+        # 空态那颗「自动查找设备」：走完整查找，不是刷新
+        self.card.scan_new_requested.connect(self._lookup_all)
         self.card.interval_changed.connect(self._on_interval_changed)
         self.card.autostart_changed.connect(self._on_autostart_changed)
         self.card.theme_changed.connect(self._on_theme_changed)
@@ -125,16 +127,26 @@ class TrayApp:
         self._worker = ScanWorker(self.config)
         self._worker.done.connect(self._on_scan_done)
         self._worker.finished.connect(self._on_worker_finished)
+        # 完整查找（见 _lookup_all）用另一条线程：它跑的是完整诊断，
+        # 耗时比普通扫描长，不能借 _worker，否则会和定时刷新抢同一个对象。
+        self._lookup: AutoDiagWorker | None = None
 
         self.timer = QTimer()
         self.timer.setInterval(self.config.interval_ms)
         self.timer.timeout.connect(lambda: self.refresh())
         self.timer.start()
 
-        # 首次读取走静默扫描：没点过按钮，就不该出现"完成对勾"。
-        # 不传 force：进程刚起，各通道的缓存都是空的，本来就会真去读；
-        # 而 force 会让 Evision 直接走慢协议窗口，普通键盘白等十几秒。
-        QTimer.singleShot(250, lambda: self.refresh())
+        # 首次启动（含每次安装后的第一次）走完整查找，不走普通扫描。
+        # 普通扫描只跑读取通道，读不到就只剩一句"未检测到无线外设"——
+        # 用户装完看不到东西，第一反应就是卸载。完整查找会枚举端点、
+        # 补设备类型，并把"有接收器但读不到"的原因算出来，还能给下一步。
+        if not bool(self.config.get("first_run_done")):
+            QTimer.singleShot(200, self._lookup_all)
+        else:
+            # 之后的启动走静默扫描：没点过按钮，就不该出现"完成对勾"。
+            # 不传 force：各通道缓存都是空的，本来就会真去读；
+            # 而 force 会让 Evision 直接走慢协议窗口，普通键盘白等十几秒。
+            QTimer.singleShot(250, lambda: self.refresh())
 
     # ---------------- 菜单 ----------------
     def _build_menu(self) -> QMenu:
@@ -276,6 +288,97 @@ class TrayApp:
         text = "" if (self.hover.supported and self.hover.enabled) else self._tooltip()
         if self.tray.toolTip() != text:
             self.tray.setToolTip(text)
+
+    # ---------------- 完整查找设备 ----------------
+    def _lookup_all(self, tries: int = 0) -> None:
+        """完整跑一遍：枚举端点、按接收器分组、补类型、算清读不到的原因。
+
+        两个入口共用这一套 —— 首次启动（first_run_done 为假时自动跑一次），
+        以及卡片空态里的「自动查找设备」。它和 refresh() 的边界很硬：
+
+        * refresh() 只跑已知协议的通道，陌生接收器对它是隐形的 ——
+          通道 enumerate 后匹配不上就丢弃，连"有这么个东西"都不知道。
+        * 只有这里会 describe_endpoints() 全量枚举 HID，把"有接收器
+          但读不到"的接收器列出来并给出原因。
+
+        结果直接落卡片和托盘，不弹诊断窗口 —— 普通用户不该先认识
+        "端点""厂商页"这些词，他只需要知道有没有找到、没找到该点哪里。
+        """
+        if (self._scanning or self._worker.isRunning()
+                or (self._lookup is not None and self._lookup.isRunning())):
+            # 上一轮还在读：让开一拍再来，别让两条线程同时占 hidapi。
+            # 等太久就不再补了 —— 用户随时可以再点一次。
+            if tries < 8:
+                QTimer.singleShot(400, lambda: self._lookup_all(tries + 1))
+            return
+        self._scanning = True
+        self.tray.setToolTip("正在查找附近的外设…")
+        self.card.set_loading(True, "正在查找附近的外设…")
+        # 查找要跑十几秒（WOB 键盘一轮慢探测就 14 秒），先把卡片亮出来，
+        # 让用户看见"正在做事情"，而不是对着一个没反应的图标等。
+        self.show_card()
+        self._lookup = AutoDiagWorker(self.config, "diag")
+        self._lookup.done.connect(self._on_lookup_done)
+        self._lookup.finished.connect(self._on_lookup_finished)
+        self._lookup.start()
+
+    def _on_lookup_finished(self) -> None:
+        # 与 _on_worker_finished 同理：done 万一没送到，别让 _scanning 卡死
+        self._scanning = False
+        # 线程对象要活到 finished 之后才算真的退出。在信号里立刻丢掉引用，
+        # 析构可能撞上线程收尾（Qt 会 abort），下一次事件循环再放掉。
+        QTimer.singleShot(0, self._drop_lookup_worker)
+
+    def _drop_lookup_worker(self) -> None:
+        self._lookup = None
+
+    def _on_lookup_done(self, result: dict) -> None:
+        self.config.set("first_run_done", True)
+        devices = list(result.get("devices") or [])
+        failed = list(result.get("failed") or [])
+        self.debug_lines = list(result.get("logs") or [])
+        self.devices = devices
+
+        self.card.set_loading(False)
+        self.card.set_last_refresh(QTime.currentTime().toString("HH:mm"))
+        if devices:
+            self.card.set_devices(devices)
+        elif failed:
+            # 接收器在、但内置协议没对上：这是最容易"看起来坏了"的一档。
+            # 重跑查找只会得到同样的结果，所以按钮直接指向诊断页的添加设备。
+            self.card.set_devices([], error=(
+                f"找到 {len(failed)} 只接收器，但读不到电量\n"
+                "去「添加设备」里指定型号试读一次"), action="diag")
+        else:
+            # 端点一个都没枚举到：接收器可能没插、没上电，或者根本不是 HID。
+            self.card.set_devices([], error=(
+                "没有检测到无线外设\n"
+                "确认接收器插好、设备已开机，再点「自动查找设备」"),
+                action="lookup")
+
+        self._update_tray_icon()
+        self._sync_tooltip()
+        self._sync_timer_interval()
+        if self._diag:
+            self._diag.update_devices(devices, self.debug_lines)
+
+        if devices:
+            self.tray.showMessage(
+                APP_NAME, f"已找到 {len(devices)} 台设备",
+                QSystemTrayIcon.Information, 4000)
+        elif failed:
+            self.tray.showMessage(
+                "找到接收器，但读不到电量",
+                "打开设备诊断 → 添加设备，选型号试读一次即可",
+                QSystemTrayIcon.Information, 8000)
+        else:
+            self.tray.showMessage(
+                "没有找到无线外设",
+                "确认接收器插好、设备已开机。之后可右键托盘图标 → 设备诊断手动查找。",
+                QSystemTrayIcon.Information, 8000)
+
+        # 卡片在开始查找时已经亮出来了，这里只更新内容。
+        # 别再 show 一次：用户中途把卡片关掉，不该被结果又弹回来。
 
     # ---------------- 刷新 ----------------
     def refresh(self, manual: bool = False, force: bool | None = None) -> None:

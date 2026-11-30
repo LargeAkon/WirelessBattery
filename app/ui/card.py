@@ -104,6 +104,9 @@ class _STYLESTRUCT(ctypes.Structure):
 
 class CardWindow(QWidget):
     refresh_requested = Signal()
+    # 空态里的「自动查找设备」：跑完整查找（枚举端点 + 归因），
+    # 和刷新不是一回事 —— 刷新只在已知协议里读电量，看不见陌生接收器。
+    scan_new_requested = Signal()
     interval_changed = Signal(int)
     autostart_changed = Signal(bool)
     theme_changed = Signal(str)
@@ -327,6 +330,15 @@ class CardWindow(QWidget):
         self.empty_label.setWordWrap(True)
         self.empty_label.setMinimumHeight(44)
         lay.addWidget(self.empty_label)
+
+        # 空态不是终点，是「该做点什么」的起点。刷新只会重复读已知协议，
+        # 真正能发现陌生接收器的是完整查找，所以这里直接给入口，
+        # 不用再教用户「右键托盘 → 设备诊断」那三级菜单。
+        self._empty_action = "lookup"
+        self.empty_find_btn = GhostButton("自动查找设备", underline=True)
+        self.empty_find_btn.clicked.connect(self._run_empty_action)
+        self.empty_find_btn.setVisible(False)
+        lay.addWidget(self.empty_find_btn, 0, Qt.AlignHCenter)
         return page
 
     # ---------------- 设置页 ----------------
@@ -886,9 +898,20 @@ class CardWindow(QWidget):
         point.setY(max(6, min(point.y(), h - 6)))
         return point
 
+    def _run_empty_action(self) -> None:
+        """空态按钮：按当前场景决定重跑完整查找，还是去诊断页添加设备。
+
+        error 里已经写明"有接收器读不到"时，再跑一遍查找是原地打转，
+        该做的是去「添加设备」里指定型号试读。
+        """
+        if self._empty_action == "diag":
+            self.diag_requested.emit()
+        else:
+            self.scan_new_requested.emit()
+
     # ---------------- 数据刷新 ----------------
     def set_devices(self, devices: list[Device], error: str | None = None,
-                    animate: bool = True) -> None:
+                    animate: bool = True, action: str | None = None) -> None:
         self._devices = list(devices)
         keys = [d.key for d in devices]
 
@@ -917,11 +940,23 @@ class CardWindow(QWidget):
             self.devices_box.insertWidget(index, row)
 
         self.empty_label.setVisible(not devices)
+
+        # 空态那颗按钮：action 显式给了就按给的来；没给的时候，
+        # 只有"还没有任何解释"（普通刷新）才默认摆「自动查找设备」。
+        self._empty_action = action or "lookup"
+        diag = self._empty_action == "diag"
+        self.empty_find_btn.setText("打开设备诊断" if diag else "自动查找设备")
+        self.empty_find_btn.setToolTip(
+            "去诊断页的「添加设备」里指定型号试读" if diag
+            else "枚举附近所有接收器，未识别的会列出原因")
+        self.empty_find_btn.setVisible(
+            not devices and (action is not None or not error))
+
         if not devices:
-            # 空列表是用户放弃率最高的地方：这里给一句"下一步点哪里"，
-            # 比只写"未检测到"有用得多。
+            # 刷新读不到 ≠ 没有设备。刷新只跑已知协议通道，陌生接收器
+            # 它压根看不见（通道匹配不上直接丢弃），所以不能说"没有检测到"。
             self.empty_label.setText(
-                error or "未检测到无线外设\n右键托盘图标 → 设备诊断，可自动查找")
+                error or "未识别到已知设备\n可自动查找附近的新设备")
 
         self._relayout()
         if self.isVisible():
@@ -934,10 +969,12 @@ class CardWindow(QWidget):
                 f"（上次刷新 {hhmm}）" if hhmm else "（上次刷新 —）"
             )
 
-    def set_loading(self, loading: bool) -> None:
+    def set_loading(self, loading: bool, text: str = "正在读取…") -> None:
         if loading and not self._rows:
-            self.empty_label.setText("正在读取…")
+            self.empty_label.setText(text)
             self.empty_label.setVisible(True)
+            # 正在读的时候不能再点：两条线程会抢 hidapi 的全局锁
+            self.empty_find_btn.setVisible(False)
         if loading:
             self.refresh_btn.start_spin()
         else:

@@ -9,7 +9,7 @@ from pathlib import Path
 
 APP_NAME = "WirelessBattery"
 # 与 installer/setup.py 的 VERSION 保持一致（诊断报告里会写出来，方便对版本）
-APP_VERSION = "1.5.42"
+APP_VERSION = "1.5.46"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 # 刷新间隔只提供三档
@@ -20,6 +20,7 @@ DEFAULTS = {
     "autostart": False,         # 开机自启（唯一权威来源，启动时同步到注册表）
     "theme": "dark",            # dark / light
     "glass": True,              # 卡片毛玻璃（关掉就是实底卡片）
+    "hover": True,              # 鼠标悬停托盘图标自动弹卡片（关掉只认点击）
     "overrides": {},            # 设备 key -> {"kind":..., "name":...}
 }
 

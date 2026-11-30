@@ -53,7 +53,7 @@
 | | |
 |---|---|
 | **Tray reading** | The fill inside the battery icon follows the level. While plugged in it fills frame by frame, so you can see it without opening the card. |
-| **Hover to show** | Resting the pointer on the tray icon opens the card. Only a clicked card stays pinned and stops following the pointer. |
+| **Hover to show** | Resting the pointer on the tray icon opens the card. Only a clicked card stays pinned and stops following the pointer. Can be turned off in settings (click-only), and stays quiet while a fullscreen app, presentation or D3D exclusive mode is in front. |
 | **Several devices** | Keyboards, mice, gamepads, and headsets are listed together, each with its own bar and connection type. |
 | **Sleep keeps the last reading** | When a device drops, the last reading stays and is marked signal lost. It does not blink out. |
 | **Refresh** | Normally every 10, 15, or 20 minutes. Once a device is charging, refresh tightens to 30 seconds. |
@@ -72,7 +72,7 @@
 | Vendor / channel | Coverage |
 |---|---|
 | **HID++ 2.0** | Logitech: G Pro, GPW, MX Master, G913, and the rest of the family |
-| **Evision** | ATK, VGN, VXE, and WOBKEY keyboards and mice (`VID 320F`, `FF1C:0092`). WOB keyboards (Rainy75 / Wave75) answer slowly, up to 14 seconds |
+| **Evision** | ATK, VGN, VXE, and WOBKEY keyboards and mice (`VID 320F`, `FF1C:0092`). WOB keyboards (Rainy75 / Wave75) answer slowly: one frame per query, up to 14 seconds, then left alone for 5 minutes |
 | **Compx 17-byte frame** | Receivers on page `FF02`, regardless of brand: ATK, VXE, VGN mice, Dareu, Pulsar, Attack Shark, AULA keyboards, Ninjutso, Incott, Hitscan, Scyrox, Finalmouse, Ajazz, and other rebrands |
 | **Nordic 54** | ATK Zero and similar (`VID 373B`, page `FF05`) |
 | **Feature report 0x83** | WLmouse, Langzu, G-Wolves, MCHOSE; and Sinowealth reference designs used by AULA, EWEADN, and some Ajazz and Delux devices |
@@ -202,7 +202,7 @@ Rest the pointer on the tray icon and the card opens. <kbd>Left click</kbd> pins
 | Menu | What it does |
 |---|---|
 | Refresh now (立即刷新) | Skip the cooldown and read every channel again |
-| Open settings (打开设置) | Interval, theme, acrylic, start with Windows |
+| Open settings (打开设置) | Interval, theme, acrylic, hover popup, start with Windows |
 | Start with Windows (开机自启动) | Checking it writes the registry key |
 | Device diagnosis (设备诊断) | Find devices, add one by hand, export a report |
 | Quit (退出) | Exit completely |
@@ -236,7 +236,7 @@ PyInstaller builds the app, the build packs it into `payload.tar.xz`, and that a
 ```
 app/
   main.py       tray, menu, refresh schedule, charge animation
-  trayhover.py  hover on the tray icon opens the card
+  trayhover.py  hover on the tray icon opens the card (120 ms pointer check; silent under fullscreen)
   scanner.py    channel schedule, merge, failure cache
   profiles.py   profile engine: send the frame, read the offset, check the reply
   profiles_data.py  57 built-in vendor profiles (data only)

@@ -107,6 +107,7 @@ class CardWindow(QWidget):
     interval_changed = Signal(int)
     autostart_changed = Signal(bool)
     theme_changed = Signal(str)
+    hover_changed = Signal(bool)
     diag_requested = Signal()
 
     def __init__(self, config: Config):
@@ -359,6 +360,10 @@ class CardWindow(QWidget):
             lay, "毛玻璃", bool(self.config.get("glass")), self._on_glass,
         )
 
+        self.hover_switch = self._switch_row(
+            lay, "悬停弹窗", bool(self.config.get("hover")), self._on_hover,
+        )
+
         self.autostart_switch = self._switch_row(
             lay, "开机自启动", bool(self.config.get("autostart")),
             self._on_autostart,
@@ -457,6 +462,20 @@ class CardWindow(QWidget):
         for mode, btn in self._theme_chips.items():
             btn.setChecked(mode == current)
 
+    def _on_hover(self, checked: bool) -> None:
+        """悬停弹窗开关。
+
+        关掉之后只剩"点托盘图标"这一条路。不弹了就该把原生那行文字提示
+        还回去，否则鼠标停在图标上什么信息都没有。
+        """
+        if self._syncing:
+            return
+        self.config.set("hover", bool(checked))
+        self.hover_changed.emit(bool(checked))
+        # 关掉的瞬间如果卡片正因悬停浮着，直接收起来，避免"开关已关还挂着"
+        if not checked and self.isVisible() and self._hover_shown:
+            self.hide_card()
+
     def _on_autostart(self, checked: bool) -> None:
         if self._syncing:
             return
@@ -528,17 +547,40 @@ class CardWindow(QWidget):
 
     def toggle_settings(self) -> None:
         self._settings_open = not self._settings_open
-        self.list_page.setVisible(not self._settings_open)
-        self.settings_page.setVisible(self._settings_open)
-        self.refresh_btn.setVisible(not self._settings_open)
-        self.gear_btn.shape = "close" if self._settings_open else "gear"
-        self.gear_btn.icon_size = 12 if self._settings_open else 14
-        self.gear_btn.setToolTip("返回" if self._settings_open else "设置")
-        self.gear_btn.update()
-        self.header_label.setText("设置" if self._settings_open else "")
-        self.header_label.setVisible(self._settings_open)
+        self._apply_page_state()
         self._relayout()
         self._reposition()
+
+    def _apply_page_state(self) -> None:
+        """按 `_settings_open` 把两页的显隐与头部按钮刷一遍。
+
+        按钮形状/提示、标题、刷新键的显隐都在这里，`toggle_settings` 与
+        `reset_page` 共用 —— 收起后复位才不会漏掉某个控件。
+        """
+        open_ = self._settings_open
+        self.list_page.setVisible(not open_)
+        self.settings_page.setVisible(open_)
+        self.refresh_btn.setVisible(not open_)
+        self.gear_btn.shape = "close" if open_ else "gear"
+        self.gear_btn.icon_size = 12 if open_ else 14
+        self.gear_btn.setToolTip("返回" if open_ else "设置")
+        self.gear_btn.update()
+        self.header_label.setText("设置" if open_ else "")
+        self.header_label.setVisible(open_)
+
+    def reset_page(self) -> None:
+        """回到设备列表页。
+
+        卡片每次收起都要调：设置页是"当下的操作"，不是"上次停在哪"。
+        下次点托盘应该先看到电量，而不是又落回设置里。
+        """
+        if not self._settings_open:
+            return
+        self._settings_open = False
+        self._apply_page_state()
+        # 高度得立刻按列表页算好：下一次 show_near 是拿 sizeHint 定尺寸的，
+        # 若页布局还挂着设置页的高度，弹出来会先高一截再收回去。
+        self._relayout()
 
     def _relayout(self) -> None:
         """内容变化后重新计算窗口尺寸（含页面切换）。
@@ -921,6 +963,7 @@ class CardWindow(QWidget):
             if glass:
                 self._attach_glass()
             self._sync_switch(self.glass_switch, glass)
+            self._sync_switch(self.hover_switch, bool(self.config.get("hover")))
             self._sync_switch(self.autostart_switch, bool(self.config.get("autostart")))
         finally:
             self._syncing = False
@@ -950,8 +993,11 @@ class CardWindow(QWidget):
         # 重新弹出是从"没有盖板"的状态开始的。
         self._drop_reveal()
         if self.isVisible():
-            if self._hide_anim is not None:
+            if (self._hide_anim is not None
+                    and self._hide_anim.state() == QAbstractAnimation.Running):
                 self._hide_anim.stop()
+                # 收起动画被打断，_finish_hide 不会跑了：复位在这里补一次
+                self.reset_page()
             self.hide()
 
         self.setWindowOpacity(0.0)
@@ -1077,6 +1123,8 @@ class CardWindow(QWidget):
     def _finish_hide(self) -> None:
         self.hide()
         self._hover_shown = False
+        # 收起即复位：设置页只在"这一次打开"里有效，下次照旧先看电量
+        self.reset_page()
         self.card.attach(None)
         self._blur.release()
 
@@ -1090,13 +1138,23 @@ class CardWindow(QWidget):
         super().keyPressEvent(event)
 
     def event(self, ev) -> bool:
-        if (ev.type() == QEvent.WindowActivate and self.isVisible()
-                and self._hover_shown):
-            # 用户在卡片里点了东西：这张卡片从此是"点开的"，不再跟着鼠标走
-            self._hover_shown = False
+        # 这里故意不再监听 WindowActivate 把 _hover_shown 置 False。
+        #
+        # 早先的逻辑是"用户在卡片里点了东西，这张卡片从此算点开的、钉住
+        # 不动"。但点一下设置齿轮、拨一下开关，并不等于"我要它一直留在
+        # 屏幕上"——副作用是 _hover_shown 一变成 False，TrayHover 就不再
+        # 按光标位置收它，表现就是"鼠标移开了卡片还赖着，非得再点一下
+        # 别处（触发失焦）才消失"。悬停弹出来的卡片，从弹出到收起都该由
+        # 光标位置决定；只有点托盘图标唤出的那张（activate=True）才是
+        # 钉住的，而它一开始 _hover_shown 就是 False。
         if (ev.type() == QEvent.WindowDeactivate and self.isVisible()
-                and not self._suppress_hide):
+                and not self._suppress_hide and not self._hover_shown):
             # 见 _confirm_deactivate：失活先记账，140ms 后再核实是不是真失焦
+            #
+            # 悬停弹出的卡片不参与这套判断：它从没真的当过前台，别的窗口
+            # 一动（最大化、切应用、系统把焦点还回去）就会收到一个 WA_INACTIVE。
+            # 照它收起的话，表现就是"鼠标停在图标上，卡片闪一下就没了"。
+            # 这种卡片什么时候收起由 TrayHover 按光标位置决定。
             self._deactivate_gen += 1
             gen = self._deactivate_gen
             QTimer.singleShot(140, lambda: self._confirm_deactivate(gen, 0))

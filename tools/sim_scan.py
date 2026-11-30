@@ -130,8 +130,12 @@ def _steel(pid: int):
 
 # (名称, VID, PID, 页面, 用法, 期望电量, 期望类型, 应答)
 # 应答: ("passive", frame) 打开就上报；("out", fn)；("feature", fn)；("none", None) 不该读到
-def _evision_slow(level: int, delay: float = 3.0):
-    """WOB 网页驱动那套：arg=6、校验和取和，回包还要等几秒（Rainy75 / Wave75）。"""
+def _evision_slow(level: int, delay: float = 6.0):
+    """WOB 网页驱动那套：arg=6、校验和取和，回包要等 5~12 秒（Rainy75 / Wave75）。
+
+    延迟必须落在真机的区间里：早期模拟器只等 3 秒，1.2 秒的快窗口当然读不到，
+    但 5 秒的慢窗口恰好能过 —— 于是"慢窗口太短"这个真机故障在模拟里看不见。
+    """
 
     def handle(request: bytes):
         if len(request) < 5 or request[0] != 0x04:
@@ -346,6 +350,12 @@ hid = types.ModuleType("hid")
 hid.enumerate = lambda: [dict(item) for item in ENUM]
 hid.device = _Device
 sys.modules["hid"] = hid
+
+# 模拟器不模拟"用户正在打字"：让位判定留给真机。终端 / 沙箱 / CI 里
+# GetLastInputInfo 常常一直返回"刚刚有输入"，所有通道都会让位，整轮扫不出东西。
+from providers import inputidle  # noqa: E402
+
+inputidle.idle_seconds = lambda: 30.0
 
 from config import Config  # noqa: E402
 from scanner import Scanner  # noqa: E402

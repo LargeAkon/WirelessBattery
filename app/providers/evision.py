@@ -23,8 +23,11 @@ FFEF:0000 —— 全是同一条中断通道。向厂商 collection 写一帧，
 2. 每帧发出前必须等到用户停手（0.6 秒无输入）；等不到就整轮放弃，
    不记失败、不动缓存，下一轮再试。
 
-慢协议（WOB 键盘 Rainy75 / Wave75，回包要 5~12 秒）只在快路径连续失败
-5 分钟后才启用，避免普通键盘为它买单。
+慢协议（WOB 键盘 Rainy75 / Wave75，回包要 5~12 秒）**只发一帧、只等一次**：
+这两只键盘只认 arg=6 那套，先发 VGN 那套等于白占一次 5~12 秒的通道，
+所以慢探测直接发 WOB 写法，窗口 14 秒。窗口短于回包时间就永远读不到 ——
+1.5.42 把它压到 5 秒，加上"启动扫描一律走快路径 + 失败冷却 30 分钟"，
+结果是 Rainy75 再也认不出来（诊断见 1.5.44）。
 """
 from __future__ import annotations
 
@@ -38,7 +41,7 @@ except Exception:  # pragma: no cover
 from model import Device, KEYBOARD, MOUSE, HEADSET
 from providers.hidlist import devices as hid_devices
 from providers.hidpath import is_bluetooth, phys_token
-from providers.inputidle import wait_idle
+from providers.inputidle import IDLE_NEED, wait_idle
 
 EVISION_VID = 0x320F
 # 0x320F 是 Evision（ATK / VGN / VXE 共用）的厂商 ID。旗下型号极多：
@@ -56,37 +59,46 @@ REPORT_LEN = 64          # 含报号
 # 两种都是只读查询。第二轮只在前一套没应答时才发，且最多各发一次。
 FRAME_VARIANTS = ((0x00, True), (0x06, False))   # (arg, 校验和取反)
 
-# 一轮最多发几帧。第 1 帧 = VGN 标准写法，第 2 帧 = WOB 写法。
+# 一轮最多发几帧。快路径 2 帧（VGN 写法 → WOB 写法），慢协议 1 帧。
 MAX_FRAMES = 2
-# 每帧窗口：普通设备实测应答 <10ms，1.2 秒足够；确认吃慢协议的才拉长。
+# 快路径每帧窗口：普通设备实测应答 <10ms，1.2 秒足够。
 FAST_TIMEOUT = 1.2
-SLOW_TIMEOUT = 5.0
-# 两帧之间的间隔。这段时间不发帧，用户可以照常打字。
+# 慢协议窗口。WOB 接收器按 5 秒一班把命令转给键盘，首包 5~12 秒才到：
+# 窗口必须盖住 12 秒，否则永远读不到（1.5.42 压到 5 秒就是这么丢的）。
+SLOW_WINDOW = 14.0
+# 快路径两帧之间的间隔。这段时间不发帧，用户可以照常打字。
 FAST_GAP = 0.8
-SLOW_GAP = 2.0
 # 每帧发出前最多为"用户停手"等这么久。等不到就整轮放弃 ——
 # 连续打字时没必要一直等，下轮刷新再来就是了。
 QUERY_IDLE_LIMIT = 1.5
+# 慢探测要求更长的输入空隙：一帧会占用通道 5~12 秒，插在打字段落中间
+# 就是"按下去半天才出字"。
+SLOW_IDLE_NEED = 1.0
 
 # 读到过电量的设备多久允许再问一次。必须严格小于充电时的 30 秒刷新间隔，
 # 否则充电中的定时刷新会全部落到冷却分支，读数又开始滞后。
 COOLDOWN = 20
+# 慢协议设备（WOB 键盘）每次查询要占通道 5~12 秒，不能跟普通设备一个节奏：
+# 5 分钟内不重复问。它是键盘，电量变化本来就慢，这个粒度足够。
+SLOW_COOLDOWN = 300
 # 状态 0xFF：协议是对的，只是设备睡了。1 分钟后可以再问。
 SLEEP_COOLDOWN = 60
-# 完全没应答：这台设备不吃这套协议，30 分钟内不再打扰。
+# 慢探测也完全没应答：这台设备不吃这套协议，30 分钟内不再打扰。
 FAIL_COOLDOWN = 1800
-# 快路径连续失败多久之后才允许试慢协议（WOB 键盘用）。
-SLOW_RETRY = 300.0
+# 键盘类的"没应答"多半是它自己关着 / 睡着了。用户打开键盘后不该等半小时，
+# 3 分钟后再试一次（慢探测有预算，一轮最多占用一次通道）。
+KEYBOARD_MISS_COOLDOWN = 180
 # 已确认的慢协议设备连续几次读不到就降级回快路径（设备可能已经换掉了）
 SLOW_MISS_LIMIT = 3
+# 一轮扫描最多补几次慢探测。慢探测一问答就占通道 5~12 秒，别的通道都在
+# 它后面排队；一台键盘就够用了，多台时下一轮再轮。
+SLOW_PROBE_PER_SCAN = 1
 
 _cache: dict[str, tuple[float, float | None, bool, str]] = {}
 # 确认过吃哪套写法：0 = VGN 标准，1 = WOB
 _VARIANT: dict[str, int] = {}
 # 确认走 WOB 那套慢协议的设备（key）
 _SLOW_DEVICES: set[str] = set()
-# 快路径 / 慢路径失败的时间点，用于退避
-_SLOW_FAIL: dict[str, float] = {}
 # 已确认慢协议设备的连续失手次数
 _SLOW_MISS: dict[str, int] = {}
 
@@ -145,12 +157,27 @@ def _endpoints() -> list[dict]:
             continue
         groups.setdefault((vid, pid, phys_token(path)), []).append(info)
 
+    # 键盘 / 鼠标 collection 与厂商电量 collection 的 phys_token 尾段不同
+    # （最后是集合号），按原样分组会让"厂商口"那组看不到键盘用途 ——
+    # 慢协议只给键盘试，判据必须按"同一只接收器"这一层汇总。
+    usages_by_root: dict[tuple, set] = {}
+    for (vid, pid, phys), infos in groups.items():
+        root = (vid, pid, phys.rsplit("&", 2)[0])
+        bucket = usages_by_root.setdefault(root, set())
+        bucket.update({((i.get("usage_page") or 0), (i.get("usage") or 0))
+                       for i in infos})
+
     out: list[dict] = []
     for key, infos in groups.items():
         vid = key[0]
         usages = {(i.get("usage_page") or 0, i.get("usage") or 0) for i in infos}
         has_keyboard = any(p == 0x0001 and u == 0x0006 for p, u in usages)
         has_mouse = any(p == 0x0001 and u == 0x0002 for p, u in usages)
+        # 这只接收器是不是接着键盘。厂商 collection 自己看不到键盘用途，
+        # 只有汇总同一物理设备的全部 collection 才知道 —— 慢协议只给键盘试。
+        receiver_usages = usages_by_root.get(
+            (vid, key[1], key[2].rsplit("&", 2)[0]), set())
+        keyboard_hint = any(p == 0x0001 and u == 0x0006 for p, u in receiver_usages)
         ff = [i for i in infos
               if i.get("usage_page") == 0xFF1C and i.get("usage") == 0x0092]
         if ff:
@@ -163,6 +190,7 @@ def _endpoints() -> list[dict]:
             item = dict(info)
             item["_has_keyboard"] = has_keyboard
             item["_has_mouse"] = has_mouse
+            item["_keyboard_hint"] = keyboard_hint
             item["_vid_pid"] = (vid, key[1])
             item["_phys"] = key[2]
             out.append(item)
@@ -188,16 +216,19 @@ def _parse(reply: bytes):
     return None
 
 
-def _order(key: str, slow: bool) -> list[int]:
-    """这一轮按顺序试哪几套写法，长度不超过 MAX_FRAMES。
+def _plan(key: str, slow: bool) -> list[tuple[int, float]]:
+    """这一轮按顺序发哪几帧、每帧等多久。[(写法, 窗口秒)]。
 
-    已经知道设备吃哪一套时就固定用它 —— 交替发无效帧只会白占通道。
-    慢协议靠"同一帧补发"对抗丢包，不再换另一套。
+    快路径：已确认写法的只发那一套；没确认过的先 VGN 再 WOB，各 1.2 秒。
+    慢协议：只发一帧。WOB 键盘只认 arg=6，发 VGN 那套是白占一次
+    5~12 秒的通道，而每多一帧就多一次按键排队 —— 慢探测绝不多发。
     """
     known = _VARIANT.get(key)
+    if slow:
+        return [(known if known is not None else 1, SLOW_WINDOW)]
     if known is not None:
-        return [known, known] if slow else [known]
-    return [0, 1]
+        return [(known, FAST_TIMEOUT)]
+    return [(0, FAST_TIMEOUT), (1, FAST_TIMEOUT)]
 
 
 def _await_reply(dev, window: float):
@@ -243,15 +274,14 @@ def _query(path: bytes, key: str, slow: bool = False):
             except Exception:
                 break
 
-        order = _order(key, slow)[:MAX_FRAMES]
-        window = SLOW_TIMEOUT if slow else FAST_TIMEOUT
-        gap = SLOW_GAP if slow else FAST_GAP
+        order = _plan(key, slow)[:MAX_FRAMES]
         status = "未应答"
-        for index, variant in enumerate(order):
-            if index and gap > 0:
+        idle_need = SLOW_IDLE_NEED if slow else IDLE_NEED
+        for index, (variant, window) in enumerate(order):
+            if index:
                 # 间隔期不发帧，用户可以照常打字
-                time.sleep(gap)
-            if not wait_idle(limit=QUERY_IDLE_LIMIT):
+                time.sleep(FAST_GAP)
+            if not wait_idle(need=idle_need, limit=QUERY_IDLE_LIMIT):
                 return None, False, "用户输入中"
             arg, inverted = FRAME_VARIANTS[variant]
             try:
@@ -280,6 +310,8 @@ def scan_evision(debug: list | None = None, force: bool = False) -> list[Device]
     # 失败时问第二条也只是再占用一次通道，纯属给自己加延迟。
     # 去重键取到 (phys_root, interface_number) 这一层，不同接口仍然分别试。
     done: set[tuple] = set()
+    # 本轮已经补过几次慢探测，见 SLOW_PROBE_PER_SCAN
+    slow_probes = 0
 
     for info in _endpoints():
         vid, pid = info["_vid_pid"]
@@ -295,12 +327,14 @@ def scan_evision(debug: list | None = None, force: bool = False) -> list[Device]
         name = _clean_name(info.get("product_string") or "",
                            info.get("manufacturer_string") or "")
         cached = _cache.get(key)
-        # 读到过电量的按 20s 冷却；协议对但设备睡了按 1 分钟；
-        # 完全不应答的按 30 分钟 —— 每轮都去等一台不支持的设备毫无意义。
+        # 读到过电量的按 20s 冷却（慢协议 5 分钟，它一问答就要占通道十几秒）；
+        # 协议对但设备睡了按 1 分钟；慢探测也不应答的按 30 分钟。
         if cached and cached[1] is not None:
-            cool = COOLDOWN
+            cool = SLOW_COOLDOWN if key in _SLOW_DEVICES else COOLDOWN
         elif cached and cached[3] == "休眠":
             cool = SLEEP_COOLDOWN
+        elif cached and cached[3] == "未应答·键盘":
+            cool = KEYBOARD_MISS_COOLDOWN
         else:
             cool = FAIL_COOLDOWN
 
@@ -309,15 +343,21 @@ def scan_evision(debug: list | None = None, force: bool = False) -> list[Device]
             if debug is not None:
                 debug.append(f"[Evision] {name} 使用 {int(now - cached[0])}s 前读数")
         else:
-            # 慢协议只给三类设备：已经确认吃这一套的、快路径连续失败 5 分钟的、
-            # 以及用户手动刷新点名的。启动扫描一律走快路径 —— 普通键盘第 1 帧
-            # 就应答，没必要替 WOB 键盘陪跑十几秒。
+            # 先走快路径：普通键盘 / 鼠标第 1 帧就应答，没必要替 WOB 陪跑。
             slow = key in _SLOW_DEVICES
-            if not slow:
-                failed_at = _SLOW_FAIL.get(key)
-                slow = force or (failed_at is not None and now - failed_at > SLOW_RETRY)
-
             level, charging, status = _query(info["path"], key, slow=slow)
+
+            # 快路径不应答、而这台设备挂着键盘接口 —— 很可能就是 WOB 那类
+            # "5~12 秒才回包"的键盘，同一轮补一次慢探测。
+            # 1.5.42 把这一步推迟到"失败 5 分钟后"，失败又写 30 分钟冷却，
+            # 结果启动扫描永远读不到、之后半小时间连问都不问，Rainy75 就消失了。
+            # 只给键盘补：鼠标没必要陪着白占十几秒通道。
+            if (level is None and not slow and status != "用户输入中"
+                    and info.get("_keyboard_hint")
+                    and slow_probes < SLOW_PROBE_PER_SCAN):
+                slow_probes += 1
+                level, charging, status = _query(info["path"], key, slow=True)
+                slow = True
 
             if status == "用户输入中":
                 # 让位：不发帧、不写缓存，保留上一次读数，下轮再来。
@@ -332,22 +372,23 @@ def scan_evision(debug: list | None = None, force: bool = False) -> list[Device]
                 _cache[key] = (now, level, charging, status)
                 if slow:
                     _SLOW_DEVICES.add(key)
-                    _SLOW_FAIL.pop(key, None)
                     _SLOW_MISS.pop(key, None)
                 else:
-                    _SLOW_FAIL.pop(key, None)
+                    # 快路径读到了：以前记成慢协议的，现在可以摘掉
+                    _SLOW_DEVICES.discard(key)
+                    _SLOW_MISS.pop(key, None)
             else:
                 if slow:
-                    # 确认过的慢协议设备读不到：连续失手够多就降级回快路径
+                    # 慢协议也读不到：连续失手够多就降级回快路径
                     miss = _SLOW_MISS.get(key, 0) + 1
                     _SLOW_MISS[key] = miss
                     if miss >= SLOW_MISS_LIMIT:
                         _SLOW_DEVICES.discard(key)
                         _SLOW_MISS.pop(key, None)
-                        _SLOW_FAIL[key] = now
-                else:
-                    # 快路径没应答：记下时间，5 分钟后才允许试慢协议
-                    _SLOW_FAIL[key] = now
+                if status == "未应答" and info.get("_keyboard_hint") and not cached:
+                    # 从没读到过的键盘：可能只是它关着。冷却压到 3 分钟，
+                    # 用户打开键盘后不用等半小时才被认出来。
+                    status = "未应答·键盘"
                 if cached:
                     # 读失败（休眠）沿用上次有效值，同时标注状态
                     level, charging = cached[1], cached[2]

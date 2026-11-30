@@ -257,14 +257,18 @@ def test_input_guard() -> None:
     from providers import evision, inputidle
     from providers.packs import base
 
-    _check("未确认写法最多两帧",
-           len(evision._order("guard", slow=False)) <= evision.MAX_FRAMES)
-    _check("未确认慢路径最多两帧",
-           len(evision._order("guard", slow=True)) <= evision.MAX_FRAMES)
+    _check("快路径未确认写法最多两帧",
+           len(evision._plan("guard", slow=False)) <= evision.MAX_FRAMES)
+    _check("慢协议只发一帧",
+           len(evision._plan("guard", slow=True)) == 1)
+    _check("慢协议窗口盖住 12 秒回包",
+           evision._plan("guard", slow=True)[0][1] >= 12.0)
 
     evision._VARIANT["guard"] = 1
-    _check("确认后只发那一套", evision._order("guard", slow=False) == [1])
-    _check("慢协议补发同款", evision._order("guard", slow=True) == [1, 1])
+    _check("确认后只发那一套",
+           [v for v, _w in evision._plan("guard", slow=False)] == [1])
+    _check("慢协议沿用确认写法",
+           evision._plan("guard", slow=True)[0][0] == 1)
     evision._VARIANT.pop("guard", None)
 
     original = inputidle.idle_seconds
@@ -308,6 +312,62 @@ def test_input_guard() -> None:
     finally:
         inputidle.idle_seconds = original
         base._FAIL.pop(("guard-test",), None)
+
+
+def test_evision_slow_probe() -> None:
+    """WOB 慢键盘（Rainy75 / Wave75）必须能在启动扫描里被认出来。
+
+    1.5.42 的回归：启动扫描只走 1.2 秒快窗口，慢探测被推到"失败 5 分钟后"，
+    而失败又写了 30 分钟冷却 —— 结果是永远读不到，键盘整台从卡片里消失。
+    这里锁住：快路径不应答时，同一轮必须补一次慢探测，成功后记进慢协议。
+    """
+    from providers import evision
+
+    endpoint = {
+        "path": b"guard-slow", "_vid_pid": (0x320F, 0x5091),
+        "_phys": "7&guard&0&0000", "_has_keyboard": False, "_has_mouse": False,
+        "_keyboard_hint": True,
+        "interface_number": 1, "product_string": "Rainy 75",
+        "manufacturer_string": "",
+    }
+    calls: list[bool] = []
+
+    def fake_query(_path, _key, slow=False):
+        calls.append(slow)
+        return (68.0, False, "正常") if slow else (None, False, "未应答")
+
+    saved = (evision._endpoints, evision._query)
+    saved_cache = dict(evision._cache)
+    saved_slow = set(evision._SLOW_DEVICES)
+    saved_variant = dict(evision._VARIANT)
+    saved_miss = dict(evision._SLOW_MISS)
+    try:
+        evision._cache.clear()
+        evision._SLOW_DEVICES.clear()
+        evision._VARIANT.clear()
+        evision._SLOW_MISS.clear()
+        evision._endpoints = lambda: [dict(endpoint)]
+        evision._query = fake_query
+
+        found = evision.scan_evision(force=False)
+        _check("慢键盘启动扫描即识别",
+               len(found) == 1 and found[0].level == 68.0)
+        _check("快路径失败后同一轮补慢探测", calls == [False, True])
+        _check("识别后记为慢协议", bool(evision._SLOW_DEVICES))
+
+        calls.clear()
+        evision.scan_evision(force=False)
+        _check("慢协议冷却期内不重复占通道", calls == [])
+    finally:
+        evision._endpoints, evision._query = saved
+        evision._cache.clear()
+        evision._cache.update(saved_cache)
+        evision._SLOW_DEVICES.clear()
+        evision._SLOW_DEVICES.update(saved_slow)
+        evision._VARIANT.clear()
+        evision._VARIANT.update(saved_variant)
+        evision._SLOW_MISS.clear()
+        evision._SLOW_MISS.update(saved_miss)
 
 
 def test_packs_layout() -> None:
@@ -355,5 +415,6 @@ if __name__ == "__main__":
     test_endpoints()
     test_merge()
     test_input_guard()
+    test_evision_slow_probe()
     test_packs_layout()
     print("ALL OK")

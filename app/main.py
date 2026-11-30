@@ -108,6 +108,7 @@ class TrayApp:
         self.card.interval_changed.connect(self._on_interval_changed)
         self.card.autostart_changed.connect(self._on_autostart_changed)
         self.card.theme_changed.connect(self._on_theme_changed)
+        self.card.hover_changed.connect(self._on_hover_changed)
         self.card.diag_requested.connect(self.open_diag)
         self.card.sync_from_config()
 
@@ -118,6 +119,7 @@ class TrayApp:
         # 悬停托盘图标直接弹卡片（原生 tooltip 只有一行字，信息太少）
         self.hover = TrayHover(self.tray, self.card)
         self.hover.supported_changed.connect(self._on_hover_support)
+        self.hover.set_enabled(bool(self.config.get("hover")))
         self.hover.start()
 
         self._worker = ScanWorker(self.config)
@@ -260,13 +262,18 @@ class TrayApp:
         # 悬停可用与否只影响"要不要显示原生文字提示"，见 _sync_tooltip
         self._sync_tooltip()
 
+    def _on_hover_changed(self, checked: bool) -> None:
+        self.hover.set_enabled(bool(checked))
+        self._sync_tooltip()
+
     def _sync_tooltip(self) -> None:
         """能靠悬停弹卡片时就把原生那一行提示清掉。
 
         两套提示同时出现会"文字卡片一闪一闪"，而且原生 tooltip 长得跟
-        卡片完全不搭。图标被折进「^」里、悬停不可用时再退回文字。
+        卡片完全不搭。图标被折进「^」里、或用户在设置里关掉了悬停弹窗
+        时，再退回文字提示 —— 否则鼠标停在图标上就什么也看不到了。
         """
-        text = "" if self.hover.supported else self._tooltip()
+        text = "" if (self.hover.supported and self.hover.enabled) else self._tooltip()
         if self.tray.toolTip() != text:
             self.tray.setToolTip(text)
 

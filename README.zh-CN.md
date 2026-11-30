@@ -2,7 +2,7 @@
 
 <h1>外设电量 · WirelessBattery</h1>
 
-<p>Windows 托盘小工具：一屏看完 <b>2.4G 无线键盘、鼠标、手柄、耳机</b> 的电量。</p>
+<p>Windows 电脑外设电量小工具：一屏看完 <b>2.4G 无线键盘、鼠标、手柄、耳机</b> 的电量。</p>
 
 <p>
 <a href="README.md"><img src="https://img.shields.io/badge/English-0A0B0C?style=for-the-badge" alt="English"></a>

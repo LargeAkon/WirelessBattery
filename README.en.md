@@ -4,6 +4,8 @@
 
 <p>A Windows tray utility that shows the battery level of <b>2.4G wireless keyboards, mice, gamepads, and headsets</b> on one screen.</p>
 
+<p><b>2.4G only. Bluetooth devices are not read.</b></p>
+
 <p>
 <a href="README.md"><img src="https://img.shields.io/badge/%E4%B8%AD%E6%96%87-0A0B0C?style=for-the-badge" alt="中文"></a>
 </p>
@@ -37,7 +39,7 @@
 
 <div align="center">
   <img src="docs/tray.png" width="760" alt="Tray icon at each battery level">
-  <br><sub>Tray icon: the filled length of the battery body is the charge left. While charging, green fills from left to right.</sub>
+  <br><sub>Tray icon: the filled length of the battery body is the charge left. While charging, green fills from the current level up to full.</sub>
 </div>
 
 <div align="center">
@@ -52,14 +54,14 @@
 
 | | |
 |---|---|
-| **Tray reading** | The fill inside the battery icon follows the level. While plugged in it fills frame by frame, so you can see it without opening the card. |
+| **Tray reading** | The fill inside the battery icon follows the level, so you can read it without opening the card. While charging, green grows from the current level to full. |
 | **Hover to show** | Resting the pointer on the tray icon opens the card. Only a clicked card stays pinned and stops following the pointer. Can be turned off in settings (click-only), and stays quiet while a fullscreen app, presentation or D3D exclusive mode is in front. |
-| **Several devices** | Keyboards, mice, gamepads, and headsets are listed together, each with its own bar and connection type. |
-| **Sleep keeps the last reading** | When a device drops, the last reading stays and is marked signal lost. It does not blink out. |
+| **Several devices** | Keyboards, mice, gamepads, and headsets are listed together, each with its own bar. A charging device shows a bolt next to its name. |
+| **Sleep keeps the last reading** | When a device cannot be read it keeps showing its last level and stays in the list, then drops out after the per-source keep window (3 to 10 minutes). It does not blink out. |
 | **Refresh** | Normally every 10, 15, or 20 minutes. Once a device is charging, refresh tightens to 30 seconds. |
 | **Theme animation** | Light, dark, and acrylic switches uncover in a circle: the new skin spreads from the option you clicked. |
-| **One-click diagnosis** | One click runs every protocol channel, lists endpoints, and writes why a device could not be read. |
-| **Add a device** | On the diagnosis page: pick the receiver, pick a searchable brand and model, try a read, then add it as an external profile. |
+| **Full lookup** | Runs every protocol channel and enumerates all HID endpoints, grouped by receiver, and writes why a level could not be read. |
+| **Add a device** | Pick the receiver, pick a searchable brand and model, try a read, then add it as an external profile that is polled on later refreshes. |
 | **Profile library** | 57 vendor profiles in 28 brand groups. A model that passes a trial read is polled on later refreshes. |
 | **Start with Windows** | Writes the HKCU Run key. No administrator rights. The uninstaller removes it. |
 
@@ -68,6 +70,10 @@
 ## Supported devices
 
 2.4G has no shared battery standard. Bluetooth has the GATT Battery Service; each 2.4G vendor has its own private report. This app does not read a generic interface. It implements the protocol of each wireless-chip vendor. There are hundreds of brands and about a dozen chip vendors.
+
+**2.4G only.** The app reads USB receivers (Logitech Bolt / Unifying, vendor dongles), and a few models also answer over a USB cable.
+Bluetooth never takes part in any channel: entries whose transport says Bluetooth are dropped during the scan, so a Bluetooth device can never show up in the list.
+Laptop batteries, phones, and system-wide power are not read either. This is about peripherals.
 
 | Vendor / channel | Coverage |
 |---|---|
@@ -161,7 +167,7 @@ Frame layouts come from captures of the official software or from public reverse
 | Haute42 | Adapter 4DS | `054C:0CE6` | Read-only feature `0xF9`, identified by the firmware string | Contributor report |
 | HyperX | Cloud Flight 2 | `03F0:0AC1` | Passive `0xFB` event (`0x13` is the level) | Upstream hardware |
 
-"Upstream" in the table is a result from vigil-watt hardware. Every decoder here is checked against that project's captured frames (`tools/test_packs.py`, 178 cases). The interface has a separate offline suite (`tools/test_reveal.py`): if a theme animation dies halfway, or Windows drops the tray rectangle back to the middle of the screen, no cover may be left behind and the card may not be thrown to the center. The theme cover must be a child of the card, never its own window, and the frame at 43% must actually be the old skin with the new skin inside the circle. It must not jump to the end, and it must not sit still. Families that write a frame (Razer, MCHOSE, K7, A5, AKG, GANSS, ATK/VGN, BETOP, ASUS, CHERRY, Thunderobot, Lingbao, MOJHON, EWEADN, HECATE, Sony, Haute42) send one query per round by default, then cool down for 150 seconds after a failure.
+"Upstream" in the table is a result from vigil-watt hardware. Every decoder here is checked against that project's captured frames (`tools/test_packs.py`, 178 cases). The interface has a separate offline suite (`tools/test_reveal.py`) covering a theme animation that dies halfway and a tray rectangle that Windows drops back to the middle of the screen.
 
 Pack code is split by **mouse / keyboard / headset / gamepad**, one file per brand. A brand that spans types has the same file name in more than one directory (`mouse/vgn.py` is the Dragonfly mice, `keyboard/vgn.py` is the V98 Pro). To add a device, see [`app/providers/packs/README.md`](app/providers/packs/README.md): the three-step flow, a template, and the match rules.
 
@@ -169,8 +175,9 @@ Pack code is split by **mouse / keyboard / headset / gamepad**, one file per bra
 
 | Case | Why |
 |---|---|
-| Bluetooth devices | Only 2.4G and USB wired |
-| Reference receivers with no battery field (for example `258A:1007`) | The firmware has no level field |
+| Bluetooth keyboards, mice, headsets | Only 2.4G is handled. Bluetooth links take no part and are dropped during the scan |
+| Laptop batteries, phones, system power | Peripherals only |
+| Reference receivers with no battery field (for example `258A:1007`) | The firmware has no level field, so listing them would only show `--` |
 | Nintendo controllers | USB / Bluetooth, not a 2.4G receiver |
 | Xbox controllers | Windows only reports four steps (5 / 25 / 60 / 100). Those steps are not turned into a percentage |
 | Lofree, IPI, EPOS, and similar | No captured private frame yet. Try Add device, then Auto-detect, on the diagnosis page |
@@ -180,7 +187,7 @@ Pack code is split by **mouse / keyboard / headset / gamepad**, one file per bra
 
 ## Install
 
-**Installer.** Download `WirelessBatterySetup.exe` from [Releases](https://github.com/LargeAkon/WirelessBattery/releases/latest) and double-click it. About 43 MB, with the Qt runtime included, so Python is not required. You can choose the folder, create shortcuts, and turn on start with Windows. An uninstaller is included.
+**Installer.** Download `WirelessBatterySetup.exe` from [Releases](https://github.com/LargeAkon/WirelessBattery/releases/latest) and double-click it. About 42 MB, with the Qt runtime included, so Python is not required. You can choose the folder, create shortcuts, and turn on start with Windows. An uninstaller is included.
 
 **From source:**
 
@@ -191,7 +198,7 @@ python -m pip install -r requirements.txt
 cd app && python main.py
 ```
 
-Python 3.10+ and Windows 10 / 11. Use `python main.py --tray` to sit in the tray without opening the card.
+Python 3.10+ and Windows 10 / 11.
 
 ---
 
@@ -224,6 +231,8 @@ This is the most useful contribution. If a device's level cannot be read:
 
 Each endpoint in the report is labeled with its chip vendor (for example `0C45 → Sonix`), and the raw receiver frames are included. That shows which protocol to add, instead of guessing from the model name.
 
+Bluetooth devices do not need a report: they are out of scope, and a profile would not make them readable.
+
 ---
 
 ## Development
@@ -238,7 +247,7 @@ PyInstaller builds the app, the build packs it into `payload.tar.xz`, and that a
 ```
 app/
   main.py       tray, menu, refresh schedule, charge animation
-  trayhover.py  hover on the tray icon opens the card (120 ms pointer check; silent under fullscreen)
+  trayhover.py  hover on the tray icon opens the card (pointer check, fullscreen gate, overflow-chevron check)
   scanner.py    channel schedule, merge, failure cache
   profiles.py   profile engine: send the frame, read the offset, check the reply
   profiles_data.py  57 built-in vendor profiles (data only)
@@ -247,6 +256,7 @@ app/
   vendors.py    chip and system-device vendor names
   providers/    one file per battery channel
     registry.py   channel list and source rules
+    inputidle.py  system idle gate before a frame is sent
     packs/        per-model private protocols, grouped by device type, brand, then model
       mouse/        mice: vgn.py is Dragonfly F1/F2, razer.py is Viper
       keyboard/     keyboards: vgn.py is V98 Pro, cherry.py is PIXIU75
@@ -262,8 +272,8 @@ tools/          probes and smoke scripts, not packed into the installer
 Four rules:
 
 - **Read only.** Queries ask for the battery level. They do not write settings, change lighting, or touch firmware.
-- **Do not interrupt typing.** On a 2.4G keyboard the vendor command and the key reports share one radio link, and on the receiver they are often two collections of the same HID interface. Inserting a frame while typing pushes key-up until the command round-trip finishes. Each write waits until the system has been idle for 0.6 seconds. If that wait fails, the round is skipped and tried again next time. A round sends at most two frames, and once a layout is confirmed only that layout is sent.
-- **Channels share one enumeration.** The channel list and priorities live in `providers/registry.py`. Results are merged by `VID:PID` plus device type.
+- **Do not interrupt typing.** Channels that send a vendor frame first wait until the system has been idle for 0.6 seconds. If that wait fails, the round is skipped and tried again next time.
+- **One thread, six channels.** The six channels run in order on a single scan thread and the HID list is enumerated once. hidapi takes a global lock, so extra threads buy nothing.
 - **No match, no number.** A wrong length, checksum, or status field is a miss. A percentage is never invented from a nearby byte.
 
 ---

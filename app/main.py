@@ -222,9 +222,9 @@ class TrayApp:
         所以只报最该看的那台 —— 电量最低的就是最需要充电的。每台的明细
         在卡片和悬浮提示里都有。
         """
-        known = [d for d in (devices or []) if d.level is not None]
+        known = [d for d in (devices or []) if d.fill_level() is not None]
         if known:
-            return min(known, key=lambda d: d.level)
+            return min(known, key=lambda d: d.fill_level())
         return (devices or [None])[0]
 
     def _tray_icon(self, devices: list[Device] | None) -> QIcon:
@@ -232,14 +232,14 @@ class TrayApp:
         dev = self._tray_device(devices)
         if dev is None:
             return icons.tray_icon(None, ink)
-        return icons.tray_icon(dev.level, ink)
+        return icons.tray_icon(dev.fill_level(), ink)
 
     def _update_tray_icon(self) -> None:
         """按当前设备刷新托盘图标；正在充电就切成绿色流动动画。"""
         dev = self._tray_device(self.devices)
         # 只有"电量 / 充电"变化时才重建帧。图标颜色固定，不再跟主题走，
         # 所以主题切换不需要重建（切主题处仍会重置 key，无害）。
-        key = None if dev is None else (dev.level, bool(dev.charging))
+        key = None if dev is None else (dev.fill_level(), dev.grade, bool(dev.charging))
         if key == self._tray_key:
             return
         self._tray_key = key
@@ -250,7 +250,7 @@ class TrayApp:
 
         if dev is not None and dev.charging:
             self._tray_frames = icons.tray_charge_frames(
-                theme.tray_icon_color(), theme.tray_charge_color(), dev.level)
+                theme.tray_icon_color(), theme.tray_charge_color(), dev.fill_level())
             self.tray.setIcon(self._tray_frames[0])
             self.tray_pulse.start()
         else:
@@ -268,7 +268,9 @@ class TrayApp:
             return "未检测到无线外设"
         lines = []
         for dev in self.devices:
-            if dev.level is None:
+            if dev.grade:
+                lines.append(f"{dev.name}  {dev.grade}")
+            elif dev.level is None:
                 note = ("不提供电量"
                         if (dev.raw or {}).get("state") == "无电量接口" else "未读到")
                 lines.append(f"{dev.name}  --  {note}")

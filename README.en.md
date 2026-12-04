@@ -81,6 +81,7 @@ USB 2.4G receivers only. A few models also answer over a cable. Bluetooth, lapto
 | **SteelSeries / Flydigi / HyperX** | Arctis, Aerox, Rival 3; Flydigi Vader 5 Pro; HyperX 2.4G headsets |
 | **Rapoo / JBL / 8BitDo / Sony** | The device reports on its own. DualSense is not read |
 | **Packs** | The models below. A hit needs the interface and a valid reply |
+| **XInput** | Xbox controllers on 2.4G. Shows empty / low / medium / full, not a percentage. Wired and Bluetooth are not read |
 
 **Profile library**
 
@@ -124,7 +125,7 @@ USB 2.4G receivers only. A few models also answer over a cable. Bluetooth, lapto
 
 Packs are split by mouse / keyboard / headset / gamepad, one file per brand. To add a device, see [`app/providers/packs/README.md`](app/providers/packs/README.md).
 
-**Not read:** Bluetooth devices, system batteries, receivers with no battery field, Nintendo controllers, the Xbox four-step scale, Lofree / IPI / EPOS. Other models can try Add device on the diagnosis page.
+**Not read:** Bluetooth devices, system batteries, receivers with no battery field, Nintendo controllers, Lofree / IPI / EPOS. Other models can try Add device on the diagnosis page.
 
 ---
 

@@ -521,6 +521,23 @@ def test_packs_layout() -> None:
            all("_compx" not in m.__name__ for m in packs.PACKS))
 
 
+def test_xinput_grade() -> None:
+    from providers import registry
+    from providers.xinput import grade_of
+
+    _check("xinput 空", grade_of(0xFF, 0) == "空")
+    _check("xinput 低", grade_of(0x02, 1) == "低")
+    _check("xinput 中", grade_of(0x03, 2) == "中")
+    _check("xinput 满", grade_of(0xFF, 3) == "满")
+    _check("xinput 有线不读", grade_of(0x01, 3) is None)
+    _check("xinput 断开不读", grade_of(0x00, 2) is None)
+    _check("xinput 坏档不读", grade_of(0xFF, 9) is None)
+    dev = Device(key="x", name="Xbox 手柄", kind="gamepad", grade="中")
+    _check("档位不当成百分比", dev.level is None and dev.percent_text == "中")
+    _check("中档格子大约三分之二", abs(dev.fill_level() - 200 / 3) < 0.01)
+    _check("XInput 排在最后", registry.CHANNELS[-1].key == "xinput")
+
+
 if __name__ == "__main__":
     test_compx()
     test_hidpp_version()
@@ -540,4 +557,5 @@ if __name__ == "__main__":
     test_evision_slow_probe()
     test_one_reader_per_receiver()
     test_packs_layout()
+    test_xinput_grade()
     print("ALL OK")

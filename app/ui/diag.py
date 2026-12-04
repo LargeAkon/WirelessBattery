@@ -306,7 +306,7 @@ class DiagWindow(QWidget):
             source = device.source or device.type_label
             sub = f"{source} · 充电中" if device.charging else source
             row = Row(device.name, sub, kind=device.kind)
-            row.show_percent(device.percent_text)
+            row.show_percent(device.percent_text, "" if device.grade else "%")
             self.list_lay.addWidget(row)
 
         for item in failed:
@@ -357,7 +357,7 @@ class DiagWindow(QWidget):
         if devices:
             for i, d in enumerate(devices, 1):
                 lines.append(
-                    f"{i}. {d.name} | {d.type_label} | {d.percent_text}% "
+                    f"{i}. {d.name} | {d.type_label} | {d.percent_text}{'' if d.grade else '%'} "
                     f"| 充电={'是' if d.charging else '否'} | 通道={d.source or '-'} "
                     f"| 连接={d.transport or '-'} | VID:PID={d.vid_pid or '-'} "
                     f"| 状态={(d.raw or {}).get('state', '-')}")

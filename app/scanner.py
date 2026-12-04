@@ -114,7 +114,7 @@ class Scanner:
 
         读不到电量的条目不占位：下一条通道仍可以试自己的协议。
         """
-        if device.level is None:
+        if device.level is None and not device.grade:
             return
         text = device.vid_pid or ""
         if ":" not in text:

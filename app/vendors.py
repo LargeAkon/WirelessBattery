@@ -15,7 +15,7 @@ from brands import describe as describe_brand
 VENDORS: dict[int, tuple[str, str]] = {
     0x1B1C: ("Corsair 海盗船", "部分型号走 Compx 帧"),
     0x413C: ("Dell 戴尔", "多为整机外设，不在外设协议范围"),
-    0x045E: ("Microsoft 微软", "多为整机外设，不在外设协议范围"),
+    0x045E: ("Microsoft 微软", "Xbox 无线走 XInput 四档"),
     0x05AC: ("Apple", "多为整机外设，不在外设协议范围"),
     0x04F2: ("Chicony 群光", "有厂商端点才读得到"),
     0x0BDA: ("Realtek 瑞昱", "有厂商端点才读得到"),

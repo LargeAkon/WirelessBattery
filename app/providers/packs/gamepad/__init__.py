@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """手柄：按品牌分文件，一个文件管这个品牌在这一类型下的全部型号。
 
-`MODULES` 的顺序就是优先级。手柄的读数普遍要发查询帧，且四档电量
-（XInput）不在这里 —— 本工具只收能给出确切百分比的那一类。
+`MODULES` 的顺序就是优先级。这里只放能给出确切百分比的手柄。
+Xbox 无线的四档在 `providers/xinput.py`，不要在这个目录里再写一遍。
 """
 from providers.packs.gamepad import betop, gamesir, haute, mojhon
 

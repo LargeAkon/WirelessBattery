@@ -60,6 +60,7 @@ SOURCE_RULES: tuple[SourceRule, ...] = (
     SourceRule("8BitDo", vendor=True, keep=300.0, bonus=1),
     # 「添加设备」写进来的外置协议，与厂商通道同等权重
     SourceRule("已添加", vendor=True, keep=300.0, bonus=1),
+    SourceRule("XInput", vendor=True, keep=300.0, bonus=1),
 )
 
 # 这些 VID 已经有专用通道在读（Evision 认 320F 的接收器），
@@ -91,7 +92,7 @@ def keep_seconds(device: Device) -> float:
 def score(device: Device) -> int:
     """同一台设备出现多条读数时，谁更值得留。"""
     value = 0
-    if device.level is not None:
+    if device.level is not None or device.grade:
         value += 4
     if device.kind != UNKNOWN:
         value += 2
@@ -122,10 +123,10 @@ class Channel:
 
 def _channels() -> tuple[Channel, ...]:
     """通道清单。函数内导入：让上面的常量先就位，避免与 added 循环导入。"""
-    from providers import added, evision, hidpp, hyperx, oem, packs
+    from providers import added, evision, hidpp, hyperx, oem, packs, xinput
 
-    # 五条专用协议通道 + 一条「添加设备」的外置协议通道。
-    # 同一台设备被两条通道读到时，`scanner` 按 score() 保留一条。
+    # 专用协议在前，XInput 放最后。已经读到百分比的接收器由前面的通道占住，
+    # 这里只补那些只有四档、前面谁都读不到的手柄。
     return (
         Channel("packs", "协议包",
                 lambda d, f: packs.scan(d, force=f),
@@ -145,6 +146,9 @@ def _channels() -> tuple[Channel, ...]:
         Channel("added", "已添加",
                 lambda d, f: added.scan_added(d, force=f),
                 "「添加设备」里手动试读通过的协议"),
+        Channel("xinput", "XInput",
+                lambda d, f: xinput.scan_xinput(d, force=f),
+                "Xbox 无线手柄的四档电量，不折成百分比"),
     )
 
 

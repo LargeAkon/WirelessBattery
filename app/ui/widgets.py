@@ -829,10 +829,10 @@ class DeviceRow(QWidget):
         unavailable = (device.level is None
                        and (device.raw or {}).get("state") == "无电量接口")
         self.name_label.setText(device.name)
-        self.pct_label.set_value(device.percent_text)
+        self.pct_label.set_value(device.percent_text, "" if device.grade else "%")
         self.bolt.setVisible(charging)
         self.bar.set_unavailable(unavailable)
-        self.bar.set_level(device.level, animate)
+        self.bar.set_level(device.fill_level(), animate)
         self.bar.set_charging(charging and not unavailable)
         self.tile.device = device
         self.tile.dim = unavailable

@@ -11,6 +11,9 @@ HEADSET = "headset"
 GAMEPAD = "gamepad"
 UNKNOWN = "unknown"
 
+# 四档在电量条上的填充。数字只用于画格子，界面上仍写空 / 低 / 中 / 满。
+GRADE_FILL = {"空": 0.0, "低": 100 / 3, "中": 200 / 3, "满": 100.0}
+
 TYPE_LABEL = {
     MOUSE: "无线鼠标",
     KEYBOARD: "无线键盘",
@@ -45,6 +48,8 @@ class Device:
     # 或用户添加的协议），跨通道去重靠它，不靠名字 —— 接收器报上来的名字
     # 往往是 "USB Receiver"，各通道写法对不上。
     vid_pid: str = ""
+    # Xbox 无线只有空 / 低 / 中 / 满。level 保持 None，不把档位写成百分比。
+    grade: str | None = None
 
     @property
     def type_label(self) -> str:
@@ -52,9 +57,17 @@ class Device:
 
     @property
     def percent_text(self) -> str:
+        if self.grade:
+            return self.grade
         if self.level is None:
             return "--"
         return str(int(round(self.level)))
+
+    def fill_level(self) -> float | None:
+        """电量条和托盘图标画多满。档位只决定格子，不当成百分比。"""
+        if self.level is not None:
+            return float(self.level)
+        return GRADE_FILL.get(self.grade) if self.grade else None
 
     def sort_key(self):
         """列表顺序：类型 → 名字。"""

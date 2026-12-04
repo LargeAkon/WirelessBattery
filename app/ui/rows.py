@@ -122,10 +122,10 @@ class Row(QFrame):
         self._dim = dim
 
     # ---------------- 内容 ----------------
-    def show_percent(self, text: str) -> None:
+    def show_percent(self, text: str, unit: str = "%") -> None:
         self.state_label.setVisible(False)
         self.percent.setVisible(True)
-        self.percent.set_value(text)
+        self.percent.set_value(text, unit)
 
     def show_state(self, text: str) -> None:
         self.percent.setVisible(False)

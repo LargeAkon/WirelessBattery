@@ -13,10 +13,9 @@ from __future__ import annotations
 
 import time
 
-import profiles
 from model import GAMEPAD, HEADSET, KEYBOARD, MOUSE, Device
 from providers import packs, registry
-from providers.hidlist import devices as hid_devices
+from providers.hidlist import devices as hid_devices, taken as device_taken
 from providers.hidpath import is_bluetooth
 from providers.inputidle import wait_idle
 from providers.oem import _instance, _kind as _oem_kind, _product_name
@@ -80,7 +79,21 @@ def _groups(infos: list[dict]) -> dict[tuple, list[dict]]:
     return out
 
 
+def _has_external() -> bool:
+    """用户没往配置目录放过协议时，不要把内置协议表读进内存。"""
+    from config import config_dir
+    folder = config_dir() / "device_profiles"
+    try:
+        return any(folder.glob("*.json"))
+    except Exception:
+        return False
+
+
 def scan_added(debug: list | None = None, force: bool = False) -> list[Device]:
+    if not _has_external():
+        return []
+    import profiles
+
     infos = hid_devices()
     if not infos:
         return []
@@ -94,6 +107,8 @@ def scan_added(debug: list | None = None, force: bool = False) -> list[Device]:
 
     devices: list[Device] = []
     for (vid, pid, instance), members in _groups(infos).items():
+        if device_taken(vid, pid, instance):
+            continue
         if vid in registry.LIBRARY_SKIP_VIDS:
             continue
         # 协议包里是逐型号验证过的原版实现（带会话、ACK、校验和），

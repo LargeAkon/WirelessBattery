@@ -1,19 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【鼠标】英菲克 ZHEN、DELUX M900 Pro
-
-适配设备
-    英菲克 ZHEN        1D57:FA65 接收器，帧头 76 41
-    DELUX M900 Pro     1D57:FA65 接收器，帧头 30 40
-    两家共用同一颗接收器方案，号段完全一样，只能靠帧头认。
-
-怎么读
-    纯被动，一帧都不写。4 字节状态包：
-    [2] 标志（0x01 放电 / 0x03 充电；DELUX 另有 0x02 满电）、[3] 电量。
-
-注意
-    满电搁在底座上时标志会在 0/1/2 之间横跳，100% 且不是放电一律按
-    "不在充电"处理，否则托盘图标会一直闪闪电。
-"""
+"""【鼠标】英菲克 ZHEN、DELUX M900 Pro"""
 from __future__ import annotations
 
 from providers.packs import base

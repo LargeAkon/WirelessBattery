@@ -424,6 +424,7 @@ def scan_logitech(debug: list | None = None, force: bool = False) -> list[Device
     seen_paths: set = set()
     seen_ifaces: set = set()
     now = time.monotonic()
+    from providers.hidlist import taken as device_taken
     for info in candidates:
         path = info["path"]
         if path in seen_paths:
@@ -437,6 +438,8 @@ def scan_logitech(debug: list | None = None, force: bool = False) -> list[Device
         # 用完整路径会把它们当成 5 只设备，每只各握手一轮（实测 4.0 秒），
         # 而它们其实是同一条协议通道。两只同型号接收器仍然区分得开。
         phys = phys_token(path).rsplit("&", 2)[0]
+        if device_taken(vendor, product_id, phys):
+            continue
         iface_key = (vendor, product_id, info.get("interface_number"), phys)
         if iface_key in seen_ifaces:
             continue

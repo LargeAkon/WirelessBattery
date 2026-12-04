@@ -1,27 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【键盘】狼蛛 AULA F99 Pro、AULA HERO 68 Air
-
-适配设备
-    AULA F99 Pro       3554:FA09，接口 0xFF02/0x0002，20/20 字节
-    AULA HERO 68 Air   372E:106C，接口 0xFF60/0x0061，20/20，report 0x09
-
-怎么认
-    F99 Pro 与凌豹 K98、迈从 G75 共用 3554:FA09，HID 层完全同指纹，
-    只能靠会话 ACK 的型号码分流：F99 Pro = 0x0158，不是就立刻让位。
-    HERO 68 靠 Bytech 8K 分片协议自证：先查 UUID，6 字节必须是
-    `12 00 00 00 00 0A` 才认。
-
-怎么读
-    F99 Pro：发 `13 05 01` 开会话，等 ACK 或 0A 电量推送（type 0x05、电量 [6]、
-             标志 [7]，标志 bit4 = 充电）；没读到再发 `13 4A 01` 查询。
-             会话帧与解析见 keyboard/_compx.py。
-    HERO 68：`82 01` 查 UUID → `87 00` 查电量，应答 [6] = 电量、
-             [7] 高 4 位 = 充电、低 4 位 = 已充满。响应被拆成 20 字节分片时
-             要逐片回 ACK，否则设备不发下一片。
-
-注意
-    狼蛛的耳机 G9 在 headset/aula.py，鼠标 L9 Ultra 在 mouse/aula.py。
-"""
+"""【键盘】狼蛛 AULA F99 Pro、AULA HERO 68 Air"""
 from __future__ import annotations
 
 from providers.packs import base

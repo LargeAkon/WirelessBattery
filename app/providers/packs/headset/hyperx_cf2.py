@@ -1,22 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【耳机】HyperX Cloud Flight 2
-
-适配设备
-    HyperX Cloud Flight 2    03F0:0AC1，状态流接口 0xFF90
-
-怎么读
-    纯被动，零写入。状态帧不是老 Cloud Flight 的电压帧（0x21 0xFF 0x05）：
-        FB 09 01/00   插线 / 拔线（充电状态事件）
-        FB 0A 01/00   耳机在线 / 离线
-        FB 13 <pct>   电量帧（每变化 1% 推一条）
-        51 02 <pct>   开机 / 重连时的完整状态帧
-        45 02 …       常驻心跳，无电量
-        FF 01 … 44    官方软件通信往返，同样无电量
-
-注意
-    心跳常驻但电量帧稀疏（只在变化时推），被动窗口给 2.5 秒；
-    拿不到就这一轮不认领，下一轮再试，不要延长等待时间。
-"""
+"""【耳机】HyperX Cloud Flight 2"""
 from __future__ import annotations
 
 from providers.packs import base

@@ -1,25 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【键盘】凌豹 LINGBAO K98
-
-适配设备
-    凌豹 K98        3554:FA09，接口 0xFF02/0x0002，20/20 字节
-
-怎么认
-    这个 VID:PID 被三家的键盘共用：AULA F99 Pro、凌豹 K98、迈从 G75。
-    HID 层完全同指纹，只能靠**会话 ACK 里的型号码**分流（K98 = 0x0212）。
-    同一只接收器上，keyboard/aula.py、本文件、keyboard/mchose.py 会依次尝试，
-    谁的型号对上谁认领，其余主动让位。
-
-怎么读
-    会话帧 `13 05 01`，之后解析 0A 电量推送或 4A 查询应答；
-    会话期没读到就再发一次 `13 4A 01` 查询。
-    帧构造与解析在 keyboard/_compx.py（三家共用）。
-
-注意
-    型号码不是 0x0212 就立刻让位，绝不拿别人的帧报电量 —— 否则会把
-    F99 Pro 的读数挂到 K98 名下。
-    凌豹的鼠标 M5PRO Max（3151:402D）在 mouse/lingbao.py。
-"""
+"""【键盘】凌豹 LINGBAO K98"""
 from __future__ import annotations
 
 from providers.packs import base

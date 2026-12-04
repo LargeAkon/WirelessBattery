@@ -1,19 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【键盘】GANSS GS3104T-Pro、狼蛛 F108 Pro
-
-适配设备
-    GANSS GS3104T-Pro    05AC:024F，接口 0xFF60/0x0061
-    狼蛛 F108 Pro        05AC:024F，同一套硅方案，HID 层完全同指纹
-
-怎么读
-    33 字节查询：`[1]=0x20 [2]=0x01 [32]=0x21`（其余 0）
-    应答 33 字节，剥掉 report ID 后 32 字节：
-        [0]=0x20 [1]=0x01 [2]=0 [3]=电量 [31]=前 31 字节之和
-
-注意
-    两家只能靠产品名区分（GANSS / GS3104 / F108），接口编号 &mi_03# 作补充证据；
-    名字读不到就不认领，避免把别的 05AC:024F 设备读成这两款。
-"""
+"""【键盘】GANSS GS3104T-Pro、狼蛛 F108 Pro"""
 from __future__ import annotations
 
 from providers.packs import base

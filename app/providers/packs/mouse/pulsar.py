@@ -1,18 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【鼠标】派世 Pulsar X2 V2
-
-适配设备
-    Pulsar X2 V2      3554，接口 0xFF02，17 字节厂商帧（report 0x08）
-
-怎么读
-    校验 = (0x55 − 前 16 字节之和) & 0xFF，帧尾放校验。
-    STATUS(0x03)  [6] = 1 表示设备在线
-    POWER(0x04)   [6] = 电量  [7] = 充电  [8..9] = 电压 mV（大端）
-    先问 STATUS 再问 POWER：dongle 在位但鼠标没连上时不该出现在列表里。
-
-来源
-    Linux 内核 hid-pulsar 驱动；本机实测 20% / 3570 mV。
-"""
+"""【鼠标】派世 Pulsar X2 V2"""
 from __future__ import annotations
 
 from providers.packs import base

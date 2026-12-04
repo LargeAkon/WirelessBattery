@@ -1,21 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【鼠标】前行者 EWEADN S9
-
-适配设备
-    前行者 S9       372E:1026，接口 0xFF00/0x0001
-
-怎么认
-    VID 0x372E 与键盘 X87 的 0x0C45 不同号段，只看接口指纹即可。
-
-怎么读
-    邮箱式 feature（report ID 0x03）：
-        先写 63 字节 BASICS 查询（0x4F/0x81，CRC 在 payload[0]），
-        等 20ms 再读同一个 feature。
-    应答 [6]：bit7 = 充电中、低 7 位 = 百分比。
-
-注意
-    休眠时设备会回结构合法的 0，电量 0 一律判无效。
-"""
+"""【鼠标】前行者 EWEADN S9"""
 from __future__ import annotations
 
 from providers.packs import base

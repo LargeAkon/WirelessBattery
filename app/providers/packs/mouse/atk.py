@@ -1,25 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【鼠标】ATK / VXE 系列无线鼠标
-
-适配设备
-    VXE R1 Nearlink         373B:10C9 接收器
-    VXE R1 Nearlink（有线）  373B:10C7
-    ATK 8K / 1K / 8K-M      373B 同系列接收器，型号名按产品名显示
-    ATK F1 Ultimate         同上
-    ATK A9 Air              同上
-    同系列的其他型号只要走 0xFF02 / 17 字节，一般也能直接读。
-
-怎么认
-    接口 0xFF02，输入与输出都是 17 字节，report 0x08。
-
-怎么读
-    请求 op 帧 = `04` + 14 个 0 + 校验，校验 = (0x4D − op[0..14] 之和) & 0xFF
-    应答 op[5] = 电量、op[6] = 充电（0 未充电，非 0 充电中）、op[7..8] = 电压 mV
-
-注意
-    必须校验通过才采信：固件会在同一设备上混发普通鼠标报文，只看命令字
-    会读出假电量。电量 ≤1 是休眠/关机占位，判无效。
-"""
+"""【鼠标】ATK / VXE 系列无线鼠标"""
 from __future__ import annotations
 
 from providers.packs import base

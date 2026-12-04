@@ -1,21 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【耳机】狼蛛 AULA G9
-
-适配设备
-    AULA G9       38A6:0030，接口 0xFFAB，输入 ≥9 字节
-
-怎么认
-    VID:PID + 0xFFAB 厂商页。同号的 L9 Ultra 是鼠标（0xFFA8），在 mouse/aula.py。
-
-怎么读
-    纯被动，零写入。每秒一条 `AB 47 4D 86 …`：
-        [6] = 电量、[7] = 充电（0x02 充电中）
-
-注意
-    旧固件（V0.0.4）电量与标志都恒 0，那是"没在报数"，不是真空电 ——
-    这一帧直接判无效，不要显示 0%。
-    被动窗口 2.2 秒，听不到就下一轮再试。
-"""
+"""【耳机】狼蛛 AULA G9"""
 from __future__ import annotations
 
 from providers.packs import base

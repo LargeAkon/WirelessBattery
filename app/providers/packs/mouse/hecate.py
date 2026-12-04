@@ -1,18 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【鼠标】漫步者 HECATE G5M Pro
-
-适配设备
-    HECATE G5M Pro     35BB:D00B，接口 0xFF1C/0x0092
-
-怎么读
-    report 0x04 状态帧：`[0]=0x04 [3]=0x1A [8]=电量 [9]=充电标志`。
-    这家充电标志的含义是 0x01 充电、0x02 满、0x00 放电 —— 与英菲克相反。
-    被动流在官方软件关闭时是静的，所以先发一条同款 `0x04 + 0x1A` 查询，
-    设备收到立刻回状态帧（实测 <1ms）。
-
-注意
-    电量 0 是休眠/唤醒瞬态，读到 0 判作无效，不给 0%。
-"""
+"""【鼠标】漫步者 HECATE G5M Pro"""
 from __future__ import annotations
 
 from providers.packs import base

@@ -1,17 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【键盘】黑爵 AJAZZ AK870
-
-适配设备
-    AJAZZ AK870       3151:4011（ROYUAN 接收器），接口 0xFFFF/0x0002
-
-怎么读
-    邮箱式 feature，report ID 恒 0：
-    写 64 字节查询（[0]=0xF7、[7]=0x08）→ 等 100ms → 读回 65 字节。
-    应答 `00 <ack> <电量> ? <在线> …`，[4]==0 表示键盘在线。
-
-注意
-    没有充电位，充电态交给统一收尾规则（100% 且未充电 ⇒ 满）。
-"""
+"""【键盘】黑爵 AJAZZ AK870"""
 from __future__ import annotations
 
 from providers.packs import base

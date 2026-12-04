@@ -30,9 +30,19 @@ DROP_NAMES = {
     # 平台/其他插件
     "qdirect2d.dll", "qnetworklistmanager.dll",
     "qtvirtualkeyboardplugin.dll", "qtuiotouchplugin.dll",
+    # 多媒体 / 设计器 / 着色器 / 数据库，界面用不到
+    "Qt6ShaderTools.dll", "Qt6Designer.dll", "Qt6DesignerComponents.dll",
+    "Qt6Multimedia.dll", "Qt6MultimediaWidgets.dll",
+    "avcodec-63.dll", "avformat-63.dll", "avutil-61.dll",
+    "swresample-5.dll", "swscale-8.dll",
+    "qsqlite.dll", "qsqlodbc.dll", "qsqlpsql.dll",
 }
 # 按路径片段剔除：翻译与 Qml 运行时
-DROP_PARTS = {"translations", "qml"}
+DROP_PARTS = {
+    "translations", "qml",
+    "sqldrivers", "multimedia", "geoservices",
+    "assetimporters", "sceneparsers", "renderers",
+}
 # 只留简体中文语言包：QMessageBox / QFileDialog 的标准按钮要它才是中文
 KEEP_NAMES = {"qtbase_zh_CN.qm"}
 
@@ -55,6 +65,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
+    optimize=2,
     excludes=[
         "PySide6.QtWebEngineCore",
         "PySide6.QtWebEngineWidgets",

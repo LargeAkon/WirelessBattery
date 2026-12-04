@@ -1,20 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【耳机】AKG N9 Hybrid
-
-适配设备
-    AKG N9 Hybrid     0ECB:20D9 接收器，RACE 消息查询
-
-怎么读
-    接口指纹五条全对上才碰：usage 0xFF13/1、62 字节双向、无 feature、
-    输出 report 0x06、路径含 &mi_03&col02#。
-    查询帧固定 10 字节 `06 07 80 05 5A 03 00 D6 0C 00`，应答 62 字节：
-        [0]=0x07 [1]=有效载荷长度 [2]=0x80 [3..]=RACE 消息流
-    电量消息 `05 5D 03 00 D6 0C 00 00 <电量>`，[8] 是百分比。
-
-注意
-    RACE 消息可能被拆到多条报告里，要按长度字段拼接；
-    长度声明之后的字节是设备旧缓存，哪怕看着像电量也必须忽略。
-"""
+"""【耳机】AKG N9 Hybrid"""
 from __future__ import annotations
 
 from providers.packs import base

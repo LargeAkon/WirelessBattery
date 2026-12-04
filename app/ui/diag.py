@@ -29,12 +29,9 @@ from PySide6.QtWidgets import (
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
-import autodiag
 import theme
 from config import APP_VERSION, Config, config_dir
 from model import Device
-from providers import raw_hid
-from ui.adddevice import AddDeviceWindow
 from ui.rows import Row, clear_layout, scroll_list, setup_dialog
 from vendors import describe as describe_vendor
 
@@ -55,6 +52,8 @@ class AutoDiagWorker(QThread):
         self._stop.set()
 
     def run(self) -> None:
+        import autodiag
+        from providers import raw_hid
         try:
             if self.mode == "refresh":
                 result = autodiag.scan_only(self.config)
@@ -280,6 +279,7 @@ class DiagWindow(QWidget):
             self.rule_changed.emit()
             return
 
+        import autodiag
         self.status.setText(autodiag.summary(result))
         # 诊断结果要立刻反映到卡片上（类型纠偏、已添加协议），
         # 让主窗口重新扫一遍就能出现在列表里。
@@ -289,6 +289,7 @@ class DiagWindow(QWidget):
     def _open_add(self) -> None:
         if self.busy:
             return
+        from ui.adddevice import AddDeviceWindow
         known = {d.vid_pid.upper() for d in self._devices if d.vid_pid}
         window = AddDeviceWindow(self.config, known, self)
         window.added.connect(lambda: self._run("refresh"))

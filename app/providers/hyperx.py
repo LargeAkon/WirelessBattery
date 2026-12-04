@@ -16,7 +16,7 @@ except Exception:  # pragma: no cover
 from model import Device, HEADSET
 from providers import proto
 from providers.hidctl import set_output_report
-from providers.hidlist import devices as hid_devices
+from providers.hidlist import devices as hid_devices, taken as device_taken
 from providers.hidpath import is_bluetooth, phys_token
 
 _FAIL: dict[tuple, float] = {}
@@ -285,6 +285,8 @@ def scan_hyperx(debug: list | None = None, force: bool = False) -> list[Device]:
 
     devices: list[Device] = []
     for (vid, pid, phys), members in groups.items():
+        if device_taken(vid, pid, phys):
+            continue
         family = _family(vid, pid)
         key = ("hyperx", family, phys)
         if _cooled(key, force):

@@ -1,26 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【键盘】华硕 ROG Strix Scope II 96 Wireless（Omni 接收器）
-
-适配设备
-    ROG Strix Scope II 96 Wireless    0B05:1ACE（Omni 接收器）
-    配对的键盘型号必须在 0x1AAE / 0x1AAF / 0x1AB0 之内。
-
-怎么认
-    这条链路要走两步，缺一步就会读错设备：
-    1. 先在**控制接口**（report 1）发 `A0` 配对查询，应答里的配对表必须含
-       这台键盘的型号 —— Omni 接收器可以换接好几只设备，只按 VID:PID 认领
-       会把别人的键盘报成 Scope；
-    2. 配对了才在键盘接口（report 2）发 `12 01` 读电量。
-    因为配对表与电量分处两个接口，本模块声明 `ALL = True`：扫描时会把同一
-    VID:PID 的所有接口并进同一个 ctx。
-
-怎么读
-    配对表应答：计数 [3]，从 [5] 起每 4 字节一条（PID 低/高、report、长度）。
-    电量应答：`[0]=2 [1]=0x12 [2]=1 [6]=电量 [9]=充电`
-
-注意
-    华硕的无线耳机（0B05:1AFA）在 headset/asus.py，是另一条直连链路。
-"""
+"""【键盘】华硕 ROG Strix Scope II 96 Wireless（Omni 接收器）"""
 from __future__ import annotations
 
 from providers.packs import base

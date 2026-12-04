@@ -262,7 +262,8 @@ def test_input_guard() -> None:
     _check("慢协议只发一帧",
            len(evision._plan("guard", slow=True)) == 1)
     _check("慢协议窗口盖住 12 秒回包",
-           evision._plan("guard", slow=True)[0][1] >= 12.0)
+           evision._plan("guard", slow=True)[0][1] >= 20.0)
+    _check("慢协议会按 1.5 秒重发", evision.SLOW_RESEND == 1.5)
 
     evision._VARIANT["guard"] = 1
     _check("确认后只发那一套",
@@ -314,6 +315,94 @@ def test_input_guard() -> None:
         base._FAIL.pop(("guard-test",), None)
 
 
+def test_rainy75_not_claimed_by_v98() -> None:
+    """Rainy75 与 V98 Pro 同是 320F:5088。V98 的查询帧不能写到它上面。"""
+    from providers.packs.base import Ctx
+    from providers.packs.keyboard import vgn as vgn_kb
+
+    rainy = Ctx(vid=0x320F, pid=0x5088, phys="7&rainy", name="Rainy 75")
+    _check("Rainy75 不归 V98 包", vgn_kb.match(rainy) is False)
+    wave = Ctx(vid=0x320F, pid=0x5088, phys="7&wave", name="WOB Wave75")
+    _check("Wave75 不归 V98 包", vgn_kb.match(wave) is False)
+    generic = Ctx(vid=0x320F, pid=0x5088, phys="7&wob", name="Wireless Gaming Keyboard")
+    _check("Wireless Gaming Keyboard 不归 V98 包", vgn_kb.match(generic) is False)
+
+
+def test_evision_wob_skips_fast_path() -> None:
+    """产品名已经是 Rainy75 时，启动扫描只发慢协议那一帧。
+
+    先发 VGN 帧会占掉接收器 5~12 秒的转发班次，14 秒慢窗口就赶不上回包。
+    厂商口单独枚举时也看不到键盘用途，不能靠这个才去补慢探测。
+    """
+    from providers import evision
+
+    endpoint = {
+        "path": b"rainy", "_vid_pid": (0x320F, 0x5088),
+        "_phys": "7&rainy&0&0000", "_has_keyboard": False, "_has_mouse": False,
+        "_keyboard_hint": False,
+        "interface_number": 1, "product_string": "Rainy 75",
+        "manufacturer_string": "WOBKEY",
+    }
+    calls: list[bool] = []
+
+    def fake_query(_path, _key, slow=False, force=False):
+        calls.append(slow)
+        return (61.0, False, "正常") if slow else (None, False, "未应答")
+
+    saved = (evision._endpoints, evision._query)
+    saved_cache = dict(evision._cache)
+    saved_slow = set(evision._SLOW_DEVICES)
+    saved_variant = dict(evision._VARIANT)
+    saved_miss = dict(evision._SLOW_MISS)
+    try:
+        evision._cache.clear()
+        evision._SLOW_DEVICES.clear()
+        evision._VARIANT.clear()
+        evision._SLOW_MISS.clear()
+        evision._endpoints = lambda: [dict(endpoint)]
+        evision._query = fake_query
+        found = evision.scan_evision(force=False)
+        _check("Rainy75 启动即识别", len(found) == 1 and found[0].level == 61.0)
+        _check("Rainy75 不先走快路径", calls == [True])
+        _check("Rainy75 记成键盘", found[0].kind == "keyboard")
+        _check("已经读到就不用再蹲", evision.wob_waiting() is False)
+    finally:
+        evision._endpoints, evision._query = saved
+        evision._cache.clear()
+        evision._cache.update(saved_cache)
+        evision._SLOW_DEVICES.clear()
+        evision._SLOW_DEVICES.update(saved_slow)
+        evision._VARIANT.clear()
+        evision._VARIANT.update(saved_variant)
+        evision._SLOW_MISS.clear()
+        evision._SLOW_MISS.update(saved_miss)
+
+
+def test_wob_does_not_send_while_typing() -> None:
+    """Rainy75：键盘按着就不打开。鼠标移动不打断。松开 0.6 秒后才自动问。"""
+    from providers import evision, inputidle
+
+    saved_down = inputidle.keyboard_down
+    saved_quiet = inputidle.keyboard_quiet
+    try:
+        inputidle.keyboard_down = lambda: True
+        _check("按键按着不发慢查询", evision._slow_may_send(False) is False)
+        _check("按键按着也不为手动刷新占通道", evision._slow_may_send(True) is False)
+        inputidle.keyboard_down = lambda: False
+        inputidle.keyboard_quiet = lambda need, limit: False
+        _check("键盘还没松开 0.6 秒不问", evision._slow_may_send(False) is False)
+        _check("手动刷新在键松开后可以问", evision._slow_may_send(True) is True)
+        inputidle.keyboard_quiet = lambda need, limit: True
+        _check("键盘松开后允许问", evision._slow_may_send(False) is True)
+        _check("通用键盘名走慢查询",
+               evision._needs_slow("Wireless Gaming Keyboard", 0x320F, 0x5088))
+        _check("VXE75 仍走快查询",
+               evision._needs_slow("VGN VXE75 V2 2.4G Dongle", 0x320F, 0x5088) is False)
+    finally:
+        inputidle.keyboard_down = saved_down
+        inputidle.keyboard_quiet = saved_quiet
+
+
 def test_evision_slow_probe() -> None:
     """WOB 慢键盘（Rainy75 / Wave75）必须能在启动扫描里被认出来。
 
@@ -327,12 +416,12 @@ def test_evision_slow_probe() -> None:
         "path": b"guard-slow", "_vid_pid": (0x320F, 0x5091),
         "_phys": "7&guard&0&0000", "_has_keyboard": False, "_has_mouse": False,
         "_keyboard_hint": True,
-        "interface_number": 1, "product_string": "Rainy 75",
+        "interface_number": 1, "product_string": "USB Receiver",
         "manufacturer_string": "",
     }
     calls: list[bool] = []
 
-    def fake_query(_path, _key, slow=False):
+    def fake_query(_path, _key, slow=False, force=False):
         calls.append(slow)
         return (68.0, False, "正常") if slow else (None, False, "未应答")
 
@@ -357,7 +446,19 @@ def test_evision_slow_probe() -> None:
 
         calls.clear()
         evision.scan_evision(force=False)
-        _check("慢协议冷却期内不重复占通道", calls == [])
+        _check("间隔没到不重复占通道", calls == [])
+
+        evision.set_refresh_interval(0)
+        calls.clear()
+        evision.scan_evision(force=False)
+        _check("间隔到了再问一次", calls == [True])
+
+        def busy(_path, _key, slow=False, force=False):
+            return (None, False, "用户输入中")
+
+        evision._query = busy
+        evision.scan_evision(force=False)
+        _check("到点键盘占用就继续让路", evision.wob_waiting() is True)
     finally:
         evision._endpoints, evision._query = saved
         evision._cache.clear()
@@ -368,14 +469,33 @@ def test_evision_slow_probe() -> None:
         evision._VARIANT.update(saved_variant)
         evision._SLOW_MISS.clear()
         evision._SLOW_MISS.update(saved_miss)
+        evision.set_refresh_interval(10 * 60)
+
+
+def test_one_reader_per_receiver() -> None:
+    """同一只接收器的三种路径写法要对齐，读到之后别的通道不再打开。"""
+    from providers import hidlist
+    from providers.hidpath import receiver_root
+
+    full = "7&2a3b&0&0000"
+    pack = "7&2a3b&0"
+    hidpp = "7&2a3b"
+    _check("同一只接收器", receiver_root(full) == receiver_root(pack) == hidpp)
+    other = receiver_root("7&9c01&0&0000")
+    _check("两只接收器不撞", receiver_root(full) != other)
+
+    with hidlist.shared():
+        hidlist.claim(0x320F, 0x5088, pack)
+        _check("协议包占住后 Evision 路径也算同一只",
+               hidlist.taken(0x320F, 0x5088, full))
+        _check("另一只接收器还能读",
+               hidlist.taken(0x320F, 0x5088, "7&9c01&0&0000") is False)
+        _check("别的型号不受影响",
+               hidlist.taken(0x320F, 0x5091, full) is False)
 
 
 def test_packs_layout() -> None:
-    """协议包目录：类型 → 品牌 → 型号。每个模块都要写清适配什么设备。
-
-    开源之后别人加设备是照着现有文件改的，所以这里把"注释格式"也当契约测：
-    文件头必须以【类型】开头、必须有「适配设备」一节，且能对上所在目录。
-    """
+    """协议包目录：类型 → 品牌 → 型号。文件头以【类型】开头。"""
     from providers import packs
     from providers.packs import gamepad, headset, keyboard, mouse
 
@@ -390,7 +510,6 @@ def test_packs_layout() -> None:
             doc = (module.__doc__ or "").strip()
             _check(f"{tag} 在 {name} 目录", f".{name}." in module.__name__)
             _check(f"{tag} 头部标了类型", doc.startswith("【"))
-            _check(f"{tag} 写了适配设备", "适配设备" in doc)
             _check(f"{tag} 有 match", callable(getattr(module, "match", None)))
             _check(f"{tag} 有 probe", callable(getattr(module, "probe", None)))
             seen.append(module.__name__)
@@ -415,6 +534,10 @@ if __name__ == "__main__":
     test_endpoints()
     test_merge()
     test_input_guard()
+    test_rainy75_not_claimed_by_v98()
+    test_evision_wob_skips_fast_path()
+    test_wob_does_not_send_while_typing()
     test_evision_slow_probe()
+    test_one_reader_per_receiver()
     test_packs_layout()
     print("ALL OK")

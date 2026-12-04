@@ -1,18 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【手柄】Haute42 Adapter 4DS（格斗手柄 / 方向键盒适配器）
-
-适配设备
-    Haute42 Adapter 4DS    054C:0CE6 的适配器形态，USB 有线
-
-怎么读
-    只读 feature，零写入。与 DualSense 共用 VID/PID，靠 feature 通道区分：
-        get_feature(0xF8) → 以 "Haute42 " 开头的固件串 = 这是适配器
-        get_feature(0xF9) → [12] 电量（0xFF = 这一帧没读数）
-                            [13] 低 4 位充电（2 = 已充满、非 0 = 充电中、0 = 放电）
-
-注意
-    蓝牙路径（{00001124-…}）的是真 DualSense，不归这里 —— 本工具只做 2.4G 与有线。
-"""
+"""【手柄】Haute42 Adapter 4DS（格斗手柄 / 方向键盒适配器）"""
 from __future__ import annotations
 
 from providers.packs import base

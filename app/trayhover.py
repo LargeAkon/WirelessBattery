@@ -31,7 +31,7 @@ from PySide6.QtCore import QObject, QRect, QTimer, Signal
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication
 
-from trayplace import rect_is_overflow_chevron
+from trayplace import point_is_overflow_chevron, rect_is_overflow_chevron
 from ui.card import tray_rect_ok
 
 # shellapi.h 里 NOTIFYICONDATA 的回调事件码（仅当系统愿意发时才用得上）
@@ -344,9 +344,19 @@ class TrayHover(QObject):
             self._poll.stop()
             self._hovering = False
             self._muted = False
-        elif not self._poll.isActive():
+        else:
+            # 重新打开必须从干净状态开始。关掉期间点过托盘图标会留下
+            # 「先别弹」，而那时轮询是停的，光标离开也清不掉这笔。
+            self._muted = False
+            self._hovering = False
+            self._open.stop()
+            # 矩形没变时不会重新问「是不是箭头」。关掉之前若误判过，
+            # 不清掉的话重新打开仍然认为没有自己的图标。
+            self._rect_key = None
+            self._chevron = False
             self._refresh_rect()
-            self._poll.start()
+            if not self._poll.isActive():
+                self._poll.start()
 
     def mute(self) -> None:
         """用户主动收起卡片：光标还在图标上就别再弹出来。"""
@@ -370,10 +380,14 @@ class TrayHover(QObject):
                 self._leave(clear_mute=False)
             return
 
-        over = self._rect.adjusted(-1, -1, 1, 1).contains(QCursor.pos())
+        # 不往外扩。软件图标和「^」共用一条边，扩 1 像素就会吃进箭头。
+        over = (not self._rect.isNull()) and self._rect.contains(QCursor.pos())
         if over:
             self._enter()
-        elif self._hovering:
+        elif self._hovering or self._muted:
+            # 静音只该维持到光标离开图标。点托盘收起卡片时往往还没进入
+            # 「正在悬停」，只看 _hovering 的话这笔永远清不掉，开关重新
+            # 打开之后鼠标放上去也不再弹。
             self._leave()
 
     def _enter(self) -> None:
@@ -393,11 +407,17 @@ class TrayHover(QObject):
         """
         if not self._enabled or self._muted:
             return
+        # 系统有时会在光标还停在「^」上时，给旁边这枚图标投递悬停。
+        # 坐标不在自己的图标里就不当成进入。
+        if not self._cursor_in_rect():
+            return
         if self._hovering:
             # 还压在图标上：条件一旦成立就补弹，别等到光标离开再回来。
             if self._open.isActive() or not self._openable() or self._quiet():
                 return
             self._open.start()
+            return
+        if self._cursor_on_chevron():
             return
         self._hovering = True
         if not self._openable():
@@ -433,12 +453,22 @@ class TrayHover(QObject):
             self._quiet_value = _should_stay_quiet()
         return self._quiet_value
 
+    def _cursor_in_rect(self) -> bool:
+        return (not self._rect.isNull()) and self._rect.contains(QCursor.pos())
+
+    def _cursor_on_chevron(self) -> bool:
+        pos = QCursor.pos()
+        return point_is_overflow_chevron(pos.x(), pos.y())
+
     def _show_for_hover(self) -> None:
         if not self._openable():
             return
         if self._quiet():
             return
-        self.card.show_near(self._anchor_rect(), activate=False)
+        # 等这 120ms 的时候光标可能已经挪到「^」上。不在软件图标上就不开。
+        if not self._cursor_in_rect() or self._cursor_on_chevron():
+            return
+        self.card.show_near(self._rect, activate=False)
 
     # ---------------- 位置 ----------------
     def _refresh_rect(self) -> None:

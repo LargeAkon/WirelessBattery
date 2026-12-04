@@ -1,27 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【鼠标】雷蛇 RAZER 毒蝰系列（经典 90 字节 feature 链路）
-
-适配设备
-    毒蝰 V4 Pro          1532:00E6 接收器 · 1532:00E5 有线本体
-    毒蝰 Viper V3 Pro SE 1532:00DF 接收器
-    同系列其他走 90 字节 feature 的型号，一般也能直接读。
-
-怎么认
-    report ID 0、缓冲 91 字节（90 字节 payload）。91 字节本身就是判据：
-    同一台设备另有 62 字节的 0xFF13 接口，靠长度分开。
-    Viper SE 的判据更严：接口必须是 usage 0x0001/0x0002、mi_00。
-
-怎么读
-    请求 `00 <txn> 00 00 00 02 07 <cmd> … <xor> 00`，
-    校验 = payload[2..87] **逐字节异或**（OpenRazer 里叫 crc，其实不是 CRC-8）。
-    电量原始值在缓冲 [10]，按 0..255 线性映射；充电命令 0x84，1 = 充电中。
-    事务号先用 0x1F，没应答再试 0xFF（OpenRazer 对未知型号的默认值）。
-    Viper SE 的应答额外要求 payload[88] 校验通过、payload[89] == 0，
-    电量四舍五入 (raw×100+127)/255。
-
-注意
-    雷蛇的耳机（BlackShark V2 Pro 2023、Kraken V4）在 headset/razer.py。
-"""
+"""【鼠标】雷蛇 RAZER 毒蝰系列（经典 90 字节 feature 链路）"""
 from __future__ import annotations
 
 from providers.packs import base

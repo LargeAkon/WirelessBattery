@@ -45,10 +45,51 @@ def wait_idle(need: float = IDLE_NEED, limit: float = IDLE_LIMIT) -> bool:
     判定不了空闲（拿不到 GetLastInputInfo）时按"可以发"处理：
     这种情况极罕见，而且数据比体感更重要。
     """
+    return _wait_gap(idle_seconds, need, limit)
+
+
+def _wait_gap(reader, need: float, limit: float) -> bool:
     deadline = time.monotonic() + limit
     while True:
-        gap = idle_seconds()
+        gap = reader()
         if gap is None or gap >= need:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.03)
+
+
+def keyboard_down() -> bool:
+    """当前有没有键盘键按着。鼠标键不算。
+
+    GetLastInputInfo 把鼠标也算进"正在输入"。Rainy75 的真电量要连续问大约
+    10 秒才到，鼠标一动就停的话，人坐在电脑前永远等不到那一包。挤掉 key-up
+    的是键盘报文，所以慢查询只看键盘。
+    """
+    try:
+        get = ctypes.windll.user32.GetAsyncKeyState
+    except Exception:
+        return False
+    # 0x01–0x06 是鼠标键，从退格开始才是键盘。
+    for vk in range(0x08, 0xFF):
+        if get(vk) & 0x8000:
+            return True
+    return False
+
+
+def keyboard_quiet(need: float = IDLE_NEED, limit: float = IDLE_NEED) -> bool:
+    """键盘连续松开 need 秒才返回 True。鼠标移动不影响结果。
+
+    看到有键按着就马上返回 False，不等满 limit。
+    """
+    if keyboard_down():
+        return False
+    quiet_since = time.monotonic()
+    deadline = time.monotonic() + limit
+    while True:
+        if keyboard_down():
+            return False
+        if time.monotonic() - quiet_since >= need:
             return True
         if time.monotonic() >= deadline:
             return False

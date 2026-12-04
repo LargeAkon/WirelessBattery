@@ -1,19 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【手柄】盖世小鸡 GameSir G7 Pro
-
-适配设备
-    GameSir G7 Pro    3537，配置通道 0xFFF0，状态流 report 0x12
-
-怎么读
-    电量在 [36]、充电在 [35]。不发心跳时 0x12 是空帧；在配置通道发一帧
-    `0F F2 00`，状态流立刻涌出约 2 秒。官方客户端每秒一帧心跳维持它，
-    这里按"一次轮询发一帧、读一小段"来用，写入量与官方同量级。
-
-注意
-    刻意不拆 bit7：官方对这条流就是把 [36] 当百分比、[35]==1 当充电中。
-    "电量字节 bit7 = 充电"属于另一条 getDeviceInfo 路径的编码，混用会把
-    100% 读成"充电中 0%"。
-"""
+"""【手柄】盖世小鸡 GameSir G7 Pro"""
 from __future__ import annotations
 
 from providers.packs import base

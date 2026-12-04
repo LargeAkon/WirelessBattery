@@ -1,27 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【鼠标】VGN 蜻蜓 F1 V5 Turbo+、蜻蜓 F2 大师+
-
-适配设备
-    VGN 蜻蜓 F1 V5 Turbo+    391D:1A23 接收器 · 391D:1026 有线本体
-    VGN 蜻蜓 F2 大师+        3554:FB56 接收器 · 3554:FB57 有线本体
-
-怎么认
-    kc2：接口 0xFFC1/0x0001，输入输出都 ≥64 字节。
-    y2 ：接口 0xFF02/0x0002，输入输出**恰好** 17/17 字节。
-         长度必须精确相等：同 VID 下狼蛛 F99 Pro 是 20/20，放宽会把 17 字节帧
-         灌进 20 字节通道。
-
-怎么读
-    kc2：请求 `B3 06` + 62 个 0；应答 payload[0]=0x06，
-         电量在 payload[19]（bit7 = 充电、低 7 位 = 百分比）。
-         门槛：payload 里至少 3 个非零字节才认，挡掉"读失败返回全零缓冲"。
-    y2 ：请求 `08 04`，校验 = (85 − 前 15 字节之和 − reportId) & 0xFF
-         应答 payload[5] = 电量（0 与 >100 都判无效）、[6] = 充电、[7..8] = 电压 mV
-
-注意
-    VGN 的键盘 V98 Pro 在 keyboard/vgn.py；320F:5088 那个号段上还有
-    VXE75 走 Evision 芯片通道，那边有产品名让位逻辑。
-"""
+"""【鼠标】VGN 蜻蜓 F1 V5 Turbo+、蜻蜓 F2 大师+"""
 from __future__ import annotations
 
 from providers.packs import base

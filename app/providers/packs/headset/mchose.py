@@ -1,24 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【耳机】迈从 MCHOSE V9 Pro、X9
-
-适配设备
-    迈从 V9 Pro     291D:385D，接口 0xFF90/0x0001，64/64，col05 集合
-    迈从 X9         3837:6045，同结构；VID 与迈从键鼠同号段，
-                    所以必须靠 col05 接口 + PID 认，不能按 VID 认
-
-怎么认
-    两条都要求接口路径里带 `&mi_00&col05#`（麦克风那一组 collection），
-    这是迈从耳机的固定形态。
-
-怎么读
-    查询 `55 65 01`，应答 [1]=0x65、[2]=电量。
-    X9 的 [3] 是充电状态：2 放电 / 3 充电 / 4 充满 / 0x1A 休眠。
-    V9 Pro 没有充电位，只报电量（不猜）。
-
-注意
-    有的接收器会把查询原样回显成"1% 应答"，整帧等于查询帧时直接丢弃。
-    迈从的键盘在 keyboard/mchose.py，鼠标在 mouse/mchose.py。
-"""
+"""【耳机】迈从 MCHOSE V9 Pro、X9"""
 from __future__ import annotations
 
 import time

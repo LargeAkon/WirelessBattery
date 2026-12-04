@@ -1,22 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【鼠标】凌豹 LINGBAO M5PRO Max
-
-适配设备
-    凌豹 M5PRO Max      3151:402D，接口 0xFFFF/0x0002，feature F7
-
-怎么认
-    VID:PID + 0xFFFF/0x0002 接口。注意凌豹的键盘 K98 走的是另一家芯片
-    （3554:FA09），在 keyboard/lingbao.py，两条链路互不相干。
-
-怎么读
-    官方驱动同款 F7 状态查询（官方每 10 秒发一次，这里一次轮询发一条）：
-        写 64 字节 payload（[0]=0xF7）→ 等 20ms → 读 65 字节 feature
-    应答：`<ID 0> <ack 0/1> <返回码 0> <电量> <0x01> <充电位>`
-
-注意
-    ack 不是 0/1 或返回码非 0，说明这不是本命令的应答，一律丢弃。
-    电量 ≤1 是休眠占位，判无效。
-"""
+"""【鼠标】凌豹 LINGBAO M5PRO Max"""
 from __future__ import annotations
 
 from providers.packs import base

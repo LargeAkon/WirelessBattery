@@ -1,26 +1,5 @@
 # -*- coding: utf-8 -*-
-"""协议包：逐型号的厂商私有协议，按「设备类型 → 品牌 → 型号」三级组织。
-
-    mouse/      鼠标    vgn.py 管 VGN 的蜻蜓 F1 / F2
-    keyboard/   键盘    vgn.py 管 VGN 的 V98 Pro
-    headset/    耳机
-    gamepad/    手柄
-
-一个品牌跨类型时，会在多个目录下出现同名文件（例如 mouse/vgn.py 与
-keyboard/vgn.py），各管各的链路，互不干扰。每个模块头部都写清了
-「适配设备 / 怎么认 / 怎么读 / 注意」，新增设备的步骤见 `packs/README.md`。
-
-模块暴露三样东西：
-    match(ctx)  -> bool         只看接口指纹，不做 I/O（除了读描述符，已缓存）
-    probe(ctx, force) -> Reading | None
-    ALL = True                  可选：需要把同一 VID:PID 的**所有接口**放进
-                                同一个 ctx（华硕 Omni 接收器要在控制接口上
-                                核对配对表，电量却在键盘接口上）
-    LABEL = "华硕"               可选：调试日志里的名字
-
-`PACKS` 的顺序 = 优先级：鼠标 → 键盘 → 耳机 → 手柄，组内顺序见各目录的
-`__init__.py`。同一台设备被多条链路命中时，`scanner` 会按 score() 保留一条。
-"""
+"""协议包：逐型号的厂商私有协议，按「设备类型 → 品牌 → 型号」三级组织。"""
 from __future__ import annotations
 
 import time

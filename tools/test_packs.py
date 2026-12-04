@@ -1,12 +1,5 @@
 # -*- coding: utf-8 -*-
-"""协议包解码自测：用参考项目里的真机报文当向量。
-
-不碰硬件，只喂字节 —— 这些帧全部来自 vigil-watt 的单元测试与硬件文档，
-所以这里过了，说明字节偏移和校验跟原项目一致。
-
-第二批（雷蛇 / 迈从 / AULA / VGN / ATK / 索尼 / 北通 / GANSS / AKG / 寸渊影弑 /
-雷柏 / 墨将 / Haute42 / HyperX CF2）的帧同样来自该项目的 xxxCodecTests.cs。
-"""
+"""协议包解码自测。不碰硬件，只喂字节。"""
 from __future__ import annotations
 
 import sys
@@ -26,7 +19,7 @@ from providers.packs.headset import (          # noqa: E402
 )
 from providers.packs.keyboard import (         # noqa: E402
     _compx, ajazz, asus as asus_kb, atk as atk_kb, aula as aula_kb, cherry,
-    eweadn as eweadn_kb, ganss, mchose as mchose_kb, vgn as vgn_kb,
+    eweadn as eweadn_kb, ganss, mchose as mchose_kb, rainy75, vgn as vgn_kb,
 )
 from providers.packs.mouse import (            # noqa: E402
     atk as atk_m, aula as aula_m, eweadn as eweadn_m, hecate, inphic_delux,
@@ -721,13 +714,38 @@ def test_ganss() -> None:
     check("查询帧", ganss.query_frame()[:3], bytes([0x00, 0x20, 0x01]))
 
 
+def test_rainy75() -> None:
+    print("Rainy75 V2")
+    check("电量查询帧", rainy75.command(11, 2),
+          bytes((0xBE, 0x1A, 0x0B, 0x0D, 0x0B, 0x02, 0x00, 0x00, 0x1A, 0x00, 0xED)))
+    check("能力查询帧", rainy75.command(11, 0),
+          bytes((0xBE, 0x1A, 0x0B, 0x0D, 0x0B, 0x00, 0x00, 0x00, 0x18, 0x00, 0xED)))
+    check("拉应答帧", rainy75.ACK_READ,
+          bytes((0xBE, 0xE4, 0x0A, 0x84, 0x04, 0x00, 0x00, 0x34, 0x02, 0xED)))
+
+    def ack(status: int, value: int) -> bytes:
+        packet = bytearray((0xBE, 0xE4, 0x0E, 0x84, 0x04, 0x00, 0x00,
+                            0x0D, status, value & 0xFF, (value >> 8) & 0xFF, 0, 0, 0xED))
+        total = sum(packet[:11]) & 0xFFFF
+        packet[11] = total & 0xFF
+        packet[12] = (total >> 8) & 0xFF
+        return bytes(packet)
+
+    check("84% 充电", rainy75.parse_ack(ack(0xB2, 0x0154)), (0x0D, 0xB2, 0x0154))
+    check("电量拆开", rainy75.battery_from(0x0154), (84, True))
+    check("未知电量", rainy75.battery_from(0xFFFF), None)
+    check("坏校验整帧作废", rainy75.parse_ack(bytes(ack(0xB2, 84))[:-2] + b"\x00\xed"), None)
+    padded = bytes([0x00]) + ack(0xB2, 61)
+    check("前面带 report ID 也能认", rainy75.parse_ack(padded), (0x0D, 0xB2, 61))
+
+
 def main() -> int:
     for fn in (test_pulsar, test_cherry, test_inphic_delux, test_hecate,
                test_gamesir, test_ajazz, test_lingbao, test_thunderobot,
                test_eweadn, test_asus,
                test_rapoo, test_atk, test_vgn, test_sony, test_betop, test_aula,
                test_hyperx_cf2, test_razer, test_mchose, test_akg, test_darkrim,
-               test_mojhon, test_haute, test_ganss):
+               test_mojhon, test_haute, test_ganss, test_rainy75):
         fn()
     print()
     if FAILS:

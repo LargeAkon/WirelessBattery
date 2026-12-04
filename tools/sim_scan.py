@@ -131,11 +131,7 @@ def _steel(pid: int):
 # (名称, VID, PID, 页面, 用法, 期望电量, 期望类型, 应答)
 # 应答: ("passive", frame) 打开就上报；("out", fn)；("feature", fn)；("none", None) 不该读到
 def _evision_slow(level: int, delay: float = 6.0):
-    """WOB 网页驱动那套：arg=6、校验和取和，回包要等 5~12 秒（Rainy75 / Wave75）。
-
-    延迟必须落在真机的区间里：早期模拟器只等 3 秒，1.2 秒的快窗口当然读不到，
-    但 5 秒的慢窗口恰好能过 —— 于是"慢窗口太短"这个真机故障在模拟里看不见。
-    """
+    """Rainy75 / Wave75：arg=6，回包要等几秒。"""
 
     def handle(request: bytes):
         if len(request) < 5 or request[0] != 0x04:
@@ -208,7 +204,7 @@ DEVICES = [
      _out(lambda _r: bytes((0x05, 0x00, 0x00, 49)))),
     ("Akko 鼠标", 0x3151, 0x4011, 0xFF01, 0x0001, 37, "mouse",
      _out(lambda _r: bytes((0x05, 0x00, 0x00, 37)))),
-    # 协议库（品牌精确 ID）通道：帧格式来自各厂商公开协议
+    # 品牌精确 ID
     ("寸渊影弑 SHADOW", 0x3654, 0x6901, 0xFF02, 0x0002, 64, "headset",
      _out(lambda _r: bytes((0xFE, 0x00, 0x11)) + bytes(7) + bytes((1, 0, 64, 0, 0)))),
     ("凌豹 M5PRO Max", 0x3151, 0x402D, 0xFFFF, 0x0002, 57, "mouse",

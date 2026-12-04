@@ -1,24 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【键盘】VGN V98 Pro
-
-适配设备
-    VGN V98 Pro     320F:5088，接口 0xFF1C/0x0092，输出 ≥17 字节
-
-怎么认
-    接口指纹之外还要产品名自证：320F:5088 这个号段被 VGN 多款键盘共用
-    （V98 Pro / VXE75 系），0xFF1C/0x0092 接口与报文长度完全一样，
-    只看指纹会把 VXE75 也认成 V98 Pro，同一只接收器就会出现两行、名字还不一样。
-        - 产品名含 V98      → 认领
-        - 产品名含 VXE/VGN  → 让位（VXE75 走 Evision 芯片通道）
-        - 产品名读不到      → 按接口认，不做二次猜测
-
-怎么读
-    请求 `04 00 00 1A 06 00 00 00`
-    应答 [0]=0x04、[3]=0x1A 才算电量帧，电量在 [8]、充电在 [9]。
-
-注意
-    VGN 的鼠标链路（蜻蜓 F1 / F2）在 mouse/vgn.py。
-"""
+"""【键盘】VGN V98 Pro"""
 from __future__ import annotations
 
 from providers.packs import base
@@ -37,18 +18,25 @@ def match(ctx: Ctx) -> bool:
     return _is_v98(ctx)
 
 
+def _is_wob_name(name: str) -> bool:
+    """Rainy75 / Wave75 与 V98 同号段，但只吃 Evision 的慢查询。"""
+    folded = (name or "").upper().replace(" ", "")
+    return any(k in folded for k in ("RAINY", "WAVE75", "WOB"))
+
+
 def _is_v98(ctx: Ctx) -> bool:
     if ctx.vid != VID or ctx.pid != PID:
+        return False
+    # 名字已经说明是 WOB 键盘时，连描述符都不必读，更不能发 V98 的帧。
+    if _is_wob_name(ctx.name):
         return False
     targets = ctx.pick(page_=PAGE, usage_=USAGE)
     if not any(base.io_lengths(m)[1] >= MIN_OUT for m in targets):
         return False
     name = (ctx.name or "").upper()
-    if "V98" in name:
-        return True
-    if "VXE" in name or "VGN" in name:
-        return False                     # 明确是别的型号（如 VXE75），让给 Evision
-    return True                          # 读不到产品名时按接口认，不做二次猜测
+    # 只有名字里写了 V98 才发这只键盘的帧。
+    # 「Wireless Gaming Keyboard」是 Rainy75 接收器的产品名，和 V98 同号，不能认。
+    return "V98" in name
 
 
 def build_query(length: int) -> bytes:

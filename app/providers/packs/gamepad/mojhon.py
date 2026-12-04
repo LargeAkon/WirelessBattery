@@ -1,21 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【手柄】墨将 烈风2 GALE2
-
-适配设备
-    墨将 烈风2 GALE2    E2B7:122C，接口 0xFFAB，2.4G 接收器 / USB 有线
-
-怎么读
-    A5 帧协议读电量寄存器（USBPcap 实录，35/35 帧校验通过）：
-        `[0xA5 短帧] [总长度（含头尾）] [寄存器] [载荷…] [校验]`
-        校验 = 除末字节外全部字节之和 & 0xFF
-    读请求恒为 4 字节 `A5 04 <寄存器> <校验>`，设备回复时原样回显寄存器号。
-    电量寄存器 0x04：payload[0] = 百分比、payload[1] = 充电（0 放电 / 1 充电）。
-
-注意
-    1. 描述符声明 64/64 且无 Report ID，但 Windows 报 OutputReportLength = 65，
-       必须写 65 字节、帧从下标 1 起（[0] 固定 0x00）才拿得到应答。
-    2. 同一接口上会有上一轮迟到的其他寄存器应答，只认寄存器号对得上的那条。
-"""
+"""【手柄】墨将 烈风2 GALE2"""
 from __future__ import annotations
 
 from providers.packs import base

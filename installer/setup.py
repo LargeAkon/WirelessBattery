@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 APP_NAME = "WirelessBattery"
 DISPLAY_NAME = "外设电量"
-VERSION = "1.5.46"
+VERSION = "1.5.47"
 PUBLISHER = "Local"
 EXE_NAME = "WirelessBattery.exe"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"

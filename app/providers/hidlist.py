@@ -13,6 +13,8 @@ _KEEP = (
     "interface_number", "product_string", "manufacturer_string",
 )
 _current: list[dict] | None = None
+# 这一轮里已经由某一种识别方法读到的接收器。后面的通道只查询、不再打开。
+_taken: set[tuple] | None = None
 
 
 def _load() -> list[dict]:
@@ -41,15 +43,33 @@ def devices() -> list[dict]:
     return _load()
 
 
+def claim(vid: int, pid: int, phys: str) -> None:
+    """这只接收器本轮已经有读数，后面的通道不要再打开它。"""
+    if _taken is None or not vid or not phys:
+        return
+    from providers.hidpath import receiver_root
+    _taken.add((vid, pid, receiver_root(phys)))
+
+
+def taken(vid: int, pid: int, phys: str) -> bool:
+    """同一次扫描里，是否已经有别的识别方法读到了这只接收器。"""
+    if not _taken or not vid or not phys:
+        return False
+    from providers.hidpath import receiver_root
+    return (vid, pid, receiver_root(phys)) in _taken
+
+
 @contextmanager
 def shared():
-    global _current
+    global _current, _taken
     if _current is not None:
         yield _current
         return
     listed = _load()
     _current = listed
+    _taken = set()
     try:
         yield listed
     finally:
         _current = None
+        _taken = None

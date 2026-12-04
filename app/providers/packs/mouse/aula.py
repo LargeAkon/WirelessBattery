@@ -1,20 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【鼠标】狼蛛 AULA L9 Ultra
-
-适配设备
-    AULA L9 Ultra     38A6:28FD，接口 0xFFA8
-
-怎么认
-    VID:PID + 0xFFA8 输入 ≥11、输出 ≥3 的接口。同号的 G9 是耳机（0xFFAB），
-    在 headset/aula.py。
-
-怎么读
-    发一条 `0B 81` 查询，回包 `0A 81 …`：
-        [18] = 电量、[17] = 充电（非 0 充电中）
-
-注意
-    查询长度按接口声明的输出长度写满，写短了设备不回应。
-"""
+"""【鼠标】狼蛛 AULA L9 Ultra"""
 from __future__ import annotations
 
 from providers.packs import base

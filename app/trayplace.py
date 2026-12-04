@@ -54,10 +54,10 @@ def rect_is_overflow_chevron(rect) -> bool:
     now = time.monotonic()
     if _CACHE["key"] == key and (now - _CACHE["at"]) < _CACHE_SEC:
         return bool(_CACHE["hit"])
-    cx = rect.x() + rect.width() / 2.0
-    cy = rect.y() + rect.height() / 2.0
-    px, py = _to_physical(cx, cy)
-    hit = is_overflow_chevron_name(_element_name_at(px, py))
+    hit = point_is_overflow_chevron(
+        rect.x() + rect.width() / 2.0,
+        rect.y() + rect.height() / 2.0,
+    )
     _CACHE["key"] = key
     _CACHE["at"] = now
     _CACHE["hit"] = hit
@@ -171,33 +171,62 @@ def _load_com():
     return ctypes, POINTER, WINFUNCTYPE, c_int, c_long, c_void_p, POINT, VARIANT, ole32, oleaut
 
 
+def point_is_overflow_chevron(x: float, y: float) -> bool:
+    """光标（Qt 逻辑坐标）是不是停在任务栏的「^」上。
+
+    点中的常常是按钮里面那张没名字的图标，名字在父按钮上。
+    只看最里面那一层，箭头会被当成普通图标，悬停就把卡片弹出来。
+    问失败时不当成是。
+    """
+    px, py = _to_physical(x, y)
+    for name in _names_at(px, py):
+        if is_overflow_chevron_name(name):
+            return True
+    return False
+
+
 def _element_name_at(x: int, y: int) -> str | None:
     """屏幕物理坐标上的控件名称。失败返回 None，调用方就当不是「^」。"""
+    names = _names_at(x, y, limit=1)
+    return names[0] if names else None
+
+
+def _names_at(x: int, y: int, limit: int = 6) -> list[str]:
+    """从该点的控件往父级走，收集名称。点不中或查询失败返回空列表。"""
     global _UIA, _UIA_FAILED
     global _COM
     if sys.platform != "win32" or _UIA_FAILED:
-        return None
+        return []
     try:
         if _COM is None:
             _COM = _load_com()
         com = _COM
     except Exception:
         _UIA_FAILED = True
-        return None
+        return []
     if _UIA is None:
         _UIA = _create_uia(com)
         if _UIA is None:
             _UIA_FAILED = True
-            return None
-    ctypes, POINT, from_point, read_name, release, obj = _UIA
+            return []
+    ctypes, POINT, from_point, read_name, release, parent_of, obj = _UIA
     element = com[5]()  # c_void_p
     hr = from_point(obj, POINT(int(x), int(y)), ctypes.byref(element))
     if hr != 0 or not element.value:
-        return None
+        return []
+    names: list[str] = []
     try:
-        return read_name(element)
+        for _ in range(limit):
+            if element is None or not element.value:
+                break
+            names.append(read_name(element) or "")
+            parent = parent_of(element)
+            release(element)
+            element = parent
+        return names
     finally:
-        release(element)
+        if element is not None and getattr(element, "value", None):
+            release(element)
 
 
 def _create_uia(com):
@@ -219,6 +248,15 @@ def _create_uia(com):
         return None
     vt = ctypes.cast(obj, POINTER(POINTER(c_void_p)))[0]
     from_point = WINFUNCTYPE(c_long, c_void_p, POINT, POINTER(c_void_p))(vt[7])
+    # IUIAutomation::get_ControlViewWalker，用来从命中的子图标走到父按钮。
+    get_walker = WINFUNCTYPE(c_long, c_void_p, POINTER(c_void_p))(vt[14])
+    walker = c_void_p()
+    if get_walker(obj, ctypes.byref(walker)) != 0 or not walker.value:
+        return None
+    wvt = ctypes.cast(walker, POINTER(POINTER(c_void_p)))[0]
+    get_parent = WINFUNCTYPE(
+        c_long, c_void_p, c_void_p, POINTER(c_void_p),
+    )(wvt[3])
 
     def read_name(element):
         evt = ctypes.cast(element, POINTER(POINTER(c_void_p)))[0]
@@ -236,4 +274,11 @@ def _create_uia(com):
         evt = ctypes.cast(element, POINTER(POINTER(c_void_p)))[0]
         WINFUNCTYPE(c_long, c_void_p)(evt[2])(element)
 
-    return ctypes, POINT, from_point, read_name, release, obj
+    def parent_of(element):
+        parent = c_void_p()
+        code = get_parent(walker, element, ctypes.byref(parent))
+        if code != 0 or not parent.value:
+            return None
+        return parent
+
+    return ctypes, POINT, from_point, read_name, release, parent_of, obj

@@ -1,16 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【键盘】CHERRY PIXIU75
-
-适配设备
-    CHERRY PIXIU75    046A，接口 0xFF1C，64 字节块帧（report 0x04）
-
-怎么读
-    帧头 8 字节：ID / 令牌(恒 0) / 块号 / 长度 / 偏移低 / 偏移高 / 保留，
-    payload 从 [8] 起。电力块 0x1A 的 payload[0] 是百分比、payload[1] 最低位是充电位。
-
-注意
-    令牌只验证过 0，这里不引入未验证的令牌值 —— 猜错会让键盘不进配置模式。
-"""
+"""【键盘】CHERRY PIXIU75"""
 from __future__ import annotations
 
 from providers.packs import base

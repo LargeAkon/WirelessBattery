@@ -1,19 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【耳机】索尼 INZONE H9 II 接收器
-
-适配设备
-    索尼 INZONE H9 II    054C:0FA8 接收器，0xFF04 控制传输查询
-
-怎么读
-    64 字节帧，输入输出共用 report ID 0x02：
-        查询 `02 0C 01 00 FC 08 96 C3 41 04 01 01 00 A0 …`（末位 0xA0 = 0x9C + 命令号）
-        应答 `[8]=0x14 [9]=0x04 [10]=0x10(应答)/0xA0(通知) [13]=充电 [14]=电量`
-
-注意
-    必须走控制传输 SET_REPORT（HidD_SetOutputReport）；写中断 OUT 端点时设备
-    只回显，会把回显当成真读数 —— 这是参考项目用一整晚换来的教训。
-    本工具只做 2.4G：DualSense 那条走蓝牙 HID，不接。
-"""
+"""【耳机】索尼 INZONE H9 II 接收器"""
 from __future__ import annotations
 
 from providers.packs import base

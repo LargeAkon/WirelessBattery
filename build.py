@@ -95,6 +95,13 @@ UNUSED_FILES = [
     # 平台插件只留 qwindows
     "PySide6/plugins/platforms/qdirect2d.dll",
     "PySide6/plugins/networkinformation/qnetworklistmanager.dll",
+    "PySide6/Qt6ShaderTools.dll",
+    "PySide6/Qt6Designer.dll",
+    "PySide6/Qt6DesignerComponents.dll",
+    "PySide6/Qt6Multimedia.dll",
+    "PySide6/avcodec-63.dll",
+    "PySide6/avformat-63.dll",
+    "PySide6/plugins/sqldrivers/qsqlite.dll",
 ]
 
 

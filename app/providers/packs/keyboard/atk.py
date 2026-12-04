@@ -1,22 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【键盘】ATK / VXE 系列无线键盘（标准 VIA 通道）
-
-适配设备
-    ATK / VXE 支持 VIA 的无线键盘    373B，接口 0xFF60
-    这条链路不绑型号：只要键盘固件开了 VIA 自定义通道，就能读到电量。
-    ATK 的鼠标链路在同目录上一级的 mouse/atk.py，两者互不干扰。
-
-怎么认
-    接口 0xFF60，输入输出等长（VIA 通道的典型形态）。
-
-怎么读
-    VIA 自定义通道 0x96 的电量键 0x24：
-        请求 `[rid] 02 96 24`
-        应答 `02 96 24 <电量> <充电>`
-
-注意
-    电量 0 判无效（设备未就绪时也会回结构合法的 0）。
-"""
+"""【键盘】ATK / VXE 系列无线键盘（标准 VIA 通道）"""
 from __future__ import annotations
 
 from providers.packs import base

@@ -35,14 +35,21 @@ class Scanner:
         # 再开工人线程也不会同时读到设备，只是多占几块线程栈。
         # 打字时照样读，不跳过任何通道。HID 清单只枚举一次。
         logs: list[list[str]] = []
+        # Rainy75 的自动读取跟设置里的刷新间隔走，不写死 30 分钟。
+        from providers import evision
+        evision.set_refresh_interval(self.config.interval_minutes * 60)
         with hidlist.shared():
             for channel in registry.CHANNELS:
                 local = [] if with_debug else None
+                batch: list[Device] = []
                 try:
-                    found.extend(channel.run(local, force))
+                    batch = channel.run(local, force) or []
                 except Exception as exc:
                     if local is not None:
                         local.append(f"[{channel.label}] 通道异常: {exc}")
+                for device in batch:
+                    self._claim(device)
+                found.extend(batch)
                 if local:
                     logs.append(local)
         for local in logs:
@@ -99,6 +106,26 @@ class Scanner:
 
         alive.sort(key=lambda d: d.sort_key())
         return alive, debug
+
+    # ---------- 一台设备只留一种读法 ----------
+    @staticmethod
+    def _claim(device: Device) -> None:
+        """这一轮已经读到的接收器，后面的通道不再打开。
+
+        读不到电量的条目不占位：下一条通道仍可以试自己的协议。
+        """
+        if device.level is None:
+            return
+        text = device.vid_pid or ""
+        if ":" not in text:
+            return
+        vid_s, pid_s = text.split(":", 1)
+        try:
+            vid, pid = int(vid_s, 16), int(pid_s, 16)
+        except ValueError:
+            return
+        hidlist.claim(vid, pid, (device.raw or {}).get("phys") or "")
+
     # ---------- 跨通道去重 ----------
     def _dedupe_channels(self, devices: list[Device], debug: list[str]) -> list[Device]:
         """同一只接收器被两条通道同时读到，只留一条。

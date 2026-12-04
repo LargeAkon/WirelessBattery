@@ -1,27 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【耳机】雷蛇 RAZER BlackShark V2 Pro 2023、Kraken V4
-
-适配设备
-    BlackShark V2 Pro (2023)    1532:0555，PA 远程模式（report 2，64 字节）
-    Kraken V4 接收器            1532:056C，接口 0xFF14/0x0001（report 2，64 字节）
-
-怎么认
-    BlackShark：接口 0xFF00/0x0001 且路径含 &mi_03&col02#。
-    Kraken V4：接口 0xFF14/0x0001。
-
-怎么读
-    BlackShark（PA 远程模式）：
-        必须先发**两次** remote-mode-on（`… 0E … E1 01`）才能查询；
-        应答 `02 80 … 50 49 … <cmd> 01 01 <值>`，[15] 是电量或充电标志；
-        拿到读数后**必须**发一次 remote-mode-off 归还会话，否则耳机停在远程模式
-        —— 这一步写在 finally 里，读失败也会执行。
-    Kraken V4：
-        校验请求覆盖 [0..61]、应答覆盖 [1..61]，电量/充电值在 [13]。
-        命令 0x21 电量、0x2A 充电。
-
-注意
-    雷蛇的鼠标（毒蝰系列，90 字节 feature）在 mouse/razer.py。
-"""
+"""【耳机】雷蛇 RAZER BlackShark V2 Pro 2023、Kraken V4"""
 from __future__ import annotations
 
 import time

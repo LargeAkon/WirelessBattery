@@ -18,7 +18,7 @@ except Exception:  # pragma: no cover
 import brands
 from model import GAMEPAD, Device, HEADSET, KEYBOARD, MOUSE, UNKNOWN
 from providers import packs, proto
-from providers.hidlist import devices as hid_devices
+from providers.hidlist import devices as hid_devices, taken as device_taken
 from providers.hidpath import is_bluetooth, phys_token
 from providers.inputidle import wait_idle
 
@@ -31,7 +31,7 @@ KEY_IDLE_LIMIT = 0.8
 
 _SONY_PIDS = {0x05C4, 0x09CC, 0x0BA0}   # DualShock 4；DualSense 只有蓝牙/有线，不做
 
-# 已有出处、且已搬进「协议包」的雷蛇型号：这里不再用"轮流猜事务号"去碰它们。
+# 已经单独写了读法的雷蛇型号：这里不再用"轮流猜事务号"去碰它们。
 _RAZER_VERIFIED_PIDS = {0x00E6, 0x00E5, 0x00DF, 0x0555, 0x056C}
 
 
@@ -244,9 +244,7 @@ def _try_feature83(members, vid, force) -> tuple[float, bool] | None:
 def _try_razer(members, vid, force) -> tuple[float, bool] | None:
     if vid != 0x1532:
         return None
-    # 已适配型号（毒蝰 V4 Pro、Viper V3 Pro SE、BlackShark V2 Pro、Kraken V4）
-    # 全部交给「协议包」里的 OpenRazer/Synapse 原版实现：那几条会按型号表选事务号、
-    # 校验应答头与 XOR，这里的"四个事务号轮流猜"只留给没有出处的型号。
+    # 已经单独写了读法的型号走协议包。这里的事务号只留给还没单写的型号。
     if any(pid in _RAZER_VERIFIED_PIDS for pid in {
             i.get("product_id") or 0 for i in members}):
         return None
@@ -588,6 +586,8 @@ def scan_oem(debug: list | None = None, force: bool = False) -> list[Device]:
     for (vid, pid, phys), members in groups.items():
         # 协议包（已验证的厂商私有协议）优先：这组接口被它认领时，本通道整组让位。
         # 否则两套代码会同时打开同一句柄抢应答帧，表现成"偶尔读得到、偶尔读不到"。
+        if device_taken(vid, pid, phys):
+            continue
         try:
             if packs.owns(vid, pid, members, phys):
                 if debug is not None:

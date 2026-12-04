@@ -1,31 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【鼠标】迈从 MCHOSE A5 V2 Ultra、G3 V2、V2 系列
-
-适配设备
-    迈从 A5 V2 Ultra    3837:100C，接口 0xFF01/0x0001，feature ≥21
-    迈从 G3 V2          3837:4245，接口 0xFF01/0x0010，65/65
-    迈从 鼠标 V2 系列    3837 / 41E4，厂商页且输入输出都 ≥60（G87 V2 / A7 V2 Pro 等）
-
-怎么认
-    判据是完整接口指纹，不做"同 VID 就试试"。
-    已属于键盘的 3837:1018（K7）与属于耳机的 3837:6045（X9）在这里一律不碰，
-    它们分别由 keyboard/mchose.py、headset/mchose.py 负责。
-
-怎么读
-    A5 V2 Ultra（反码 Feature 0x11）：
-        SetFeature(0x11, `F9` + 19 个 0xFF) → 等输入通知（`13 xx F9`）→ GetFeature(0x11)
-        应答 [2..3]/[4..5] 是鼠标本体 VID/PID（取反），[11] 电量、[12] 充电（取反）
-        —— 这一段取反是设备固件的行为，不是笔误。
-    G3 V2：
-        查询 `00 55 30 A5 0B 2E 01 01 01`；应答 AA 30 前缀，[off+8] 电量、[off+9] 充电。
-    鼠标 V2：
-        接收器自发 E2 状态帧（整帧逐字节取反：[0]=0xE2、[3]=充电、[4]=电量）。
-        先纯被动等 3 秒；等不到才发一次触发帧 `11 F9 FF…`（官方 MOUSE_LEGACY 同款），
-        再等 3 秒。E2 帧是接收器自发流，主动查询只会干扰鼠标。
-
-注意
-    迈从的键盘在 keyboard/mchose.py，耳机在 headset/mchose.py。
-"""
+"""【鼠标】迈从 MCHOSE A5 V2 Ultra、G3 V2、V2 系列"""
 from __future__ import annotations
 
 import time

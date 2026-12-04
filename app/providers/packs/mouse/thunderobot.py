@@ -1,18 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【鼠标】雷神 ML903 NearLink Se
-
-适配设备
-    雷神 ML903 NearLink Se   369B:0234，接口 0xFFA0/0x0002
-
-怎么读
-    查询 `A0 02`，设备回 `A1 02` + 一串 TLV：
-        0x0204 → 2 字节、0x0211 → 4、0x0213 → 6、0x0225 → 1、0x0226 → 1
-    电量在 0x0225 标签后面那一字节。
-
-注意
-    遇到 0 字节表示列表结束，其后必须全 0；标签不认识或长度越界就整帧作废
-    —— 宁可不上报，也不把配置字节当电量。
-"""
+"""【鼠标】雷神 ML903 NearLink Se"""
 from __future__ import annotations
 
 from providers.packs import base

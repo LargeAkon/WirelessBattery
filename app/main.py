@@ -127,6 +127,7 @@ class TrayApp:
         self._worker = ScanWorker(self.config)
         self._worker.done.connect(self._on_scan_done)
         self._worker.finished.connect(self._on_worker_finished)
+        self._wob_retry_armed = False
         # 完整查找（见 _lookup_all）用另一条线程：它跑的是完整诊断，
         # 耗时比普通扫描长，不能借 _worker，否则会和定时刷新抢同一个对象。
         self._lookup: AutoDiagWorker | None = None
@@ -135,6 +136,12 @@ class TrayApp:
         self.timer.setInterval(self.config.interval_ms)
         self.timer.timeout.connect(lambda: self.refresh())
         self.timer.start()
+
+        # Rainy75 读到电量后从这一次重新计时，到点再问。
+        # 和上面的全局定时器分开：让路读到的时刻不一定卡在全局那一拍上。
+        self._slow_timer = QTimer()
+        self._slow_timer.setSingleShot(True)
+        self._slow_timer.timeout.connect(self._slow_refresh_fire)
 
         # 首次启动（含每次安装后的第一次）走完整查找，不走普通扫描。
         # 普通扫描只跑读取通道，读不到就只剩一句"未检测到无线外设"——
@@ -411,6 +418,48 @@ class TrayApp:
         self._sync_timer_interval()
         if self._diag:
             self._diag.update_devices(self.devices, self.debug_lines)
+        self._schedule_wob_retry()
+        self._schedule_slow_refresh()
+
+    def _schedule_slow_refresh(self) -> None:
+        """慢协议读到之后，按设置间隔再问一次。让路期间由 15 秒重试接手。"""
+        from providers import evision
+        self._slow_timer.stop()
+        if evision.wob_waiting():
+            return
+        delay = evision.seconds_until_slow_refresh()
+        if delay is None:
+            return
+        self._slow_timer.start(max(1, int(delay * 1000)))
+
+    def _slow_refresh_fire(self) -> None:
+        if self._scanning or self._worker.isRunning():
+            self._slow_timer.start(15_000)
+            return
+        self.refresh()
+
+    def _schedule_wob_retry(self) -> None:
+        """到点该问、键盘却按着：过一会儿再看松开了没有。
+
+        一直试到读到为止。读到之后才按设置间隔重新计时。
+        这一轮键盘按着就不发帧。
+        """
+        from providers import evision
+        if not evision.wob_waiting():
+            self._wob_retry_armed = False
+            return
+        if self._wob_retry_armed:
+            return
+        self._wob_retry_armed = True
+        QTimer.singleShot(15_000, self._wob_retry_fire)
+
+    def _wob_retry_fire(self) -> None:
+        self._wob_retry_armed = False
+        if self._scanning or self._worker.isRunning():
+            self._wob_retry_armed = True
+            QTimer.singleShot(15_000, self._wob_retry_fire)
+            return
+        self.refresh()
 
     def _sync_timer_interval(self) -> None:
         """按"是否在充电"决定下一次自动刷新的间隔。"""
@@ -421,8 +470,12 @@ class TrayApp:
 
     # ---------------- 设置联动 ----------------
     def _on_interval_changed(self, _minutes: int) -> None:
-        # 间隔已经写进 config，这里只按"是否充电"重算定时器
+        # 间隔已经写进 config，这里只按"是否充电"重算定时器。
+        # Rainy75 的下一次读取也改用新间隔，从上次读到的时刻算。
+        from providers import evision
+        evision.set_refresh_interval(self.config.interval_minutes * 60)
         self._sync_timer_interval()
+        self._schedule_slow_refresh()
 
     def _on_menu_autostart(self, checked: bool) -> None:
         self._on_autostart_changed(bool(checked))
@@ -469,6 +522,7 @@ class TrayApp:
 
     def quit(self) -> None:
         self.timer.stop()
+        self._slow_timer.stop()
         self.hover.stop()
         self.tray_pulse.stop()
         # 扫描线程还在跑就别让它被析构：QThread 在运行中被销毁，Qt 会

@@ -1,21 +1,5 @@
 # -*- coding: utf-8 -*-
-"""【耳机】华硕 ROG 无线耳机（直连 0x1AFA）
-
-适配设备
-    ROG 无线耳机     0B05:1AFA，接口 0xFF00/0x0001
-
-怎么认
-    直连设备，没有配对表，靠 PID 白名单兜住 —— 这个 PID 下只出现过 ROG 耳机。
-
-怎么读
-    `12 07` 取电量、`12 08` 取充电位，两条帧先后等应答，不重试：
-        应答 `[0]=0xCC [1]=0x12 [2]=命令 [5..]=载荷`
-        电量载荷 [1] 是百分比（0xFE 表示这一帧没读数）
-
-注意
-    充电帧没回音时只丢充电位，电量照常显示。
-    华硕的键盘（0B05:1ACE，Scope II 96）在 keyboard/asus.py。
-"""
+"""【耳机】华硕 ROG 无线耳机（直连 0x1AFA）"""
 from __future__ import annotations
 
 from providers.packs import base

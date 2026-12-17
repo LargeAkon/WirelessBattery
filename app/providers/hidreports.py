@@ -25,7 +25,10 @@ def _parse(desc: bytes) -> dict[str, dict[int, int]]:
         return out
     report_id = 0
     size = count = 0
-    bits = {"in": 0, "out": 0, "feat": 0}
+    # 按 (kind, report_id) 分别累计位数，支持交错出现的 Report ID，
+    # 同时维护 HID 全局状态栈以正确处理 Push (tag=10) / Pop (tag=11)。
+    bits: dict[tuple[str, int], int] = {}
+    stack: list[tuple[int, int, int]] = []
     i = 0
     n = len(desc)
     while i < n:
@@ -45,16 +48,14 @@ def _parse(desc: bytes) -> dict[str, dict[int, int]]:
         if itype == 1:                          # 全局条目
             if tag == 7:                        # Report Size
                 size = value
-            elif tag == 8:                      # Report ID：换号即换报文
-                if value != report_id:
-                    # 换了报文号，位计数必须从头开始。以前这里不清零，
-                    # 后续报文号的长度会把前面所有报文的位数累加进来，
-                    # 于是 io_lengths 的"最大长度"偏大，靠长度认设备的
-                    # 型号（如迈从、ATK）就永远匹配不上。
-                    bits = {"in": 0, "out": 0, "feat": 0}
+            elif tag == 8:                      # Report ID
                 report_id = value
             elif tag == 9:                      # Report Count
                 count = value
+            elif tag == 10:                     # Push
+                stack.append((report_id, size, count))
+            elif tag == 11 and stack:           # Pop
+                report_id, size, count = stack.pop()
             continue
         if itype != 0:                          # 局部条目不影响长度
             continue
@@ -65,8 +66,9 @@ def _parse(desc: bytes) -> dict[str, dict[int, int]]:
             continue
         if count <= 0 or size <= 0:
             continue
-        bits[kind] += size * count
-        total = 1 + (bits[kind] + 7) // 8       # +1：report ID
+        key = (kind, report_id)
+        bits[key] = bits.get(key, 0) + size * count
+        total = 1 + (bits[key] + 7) // 8        # +1：report ID
         out[kind][report_id] = total
     return out
 

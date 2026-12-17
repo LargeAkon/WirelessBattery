@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
-"""程序入口：托盘常驻 + 定时扫描 + 低电量提醒。"""
+"""程序入口：托盘常驻 + 定时扫描 + 插拔/唤醒联动。"""
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
 import gc
 import os
 import sys
@@ -11,10 +13,12 @@ BASE = Path(__file__).resolve().parent
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-from PySide6.QtCore import QRect, QTime, QTimer, Qt, QThread, Signal          # noqa: E402
+from PySide6.QtCore import (                                                  # noqa: E402
+    QAbstractNativeEventFilter, QRect, QTime, QTimer, Qt, QThread, Signal,
+)
 from PySide6.QtGui import QAction, QCursor, QFont, QIcon                       # noqa: E402
 from PySide6.QtWidgets import (                                               # noqa: E402
-    QApplication, QMenu, QMessageBox, QSystemTrayIcon,
+    QApplication, QMenu, QSystemTrayIcon,
 )
 
 import theme                                                                  # noqa: E402
@@ -35,6 +39,57 @@ from ui.diag import AutoDiagWorker, DiagWindow                                # 
 # 注意 providers/evision.py 的 COOLDOWN 必须严格小于它，否则会被判成"仍在冷却"
 # 而复用旧值 —— 那正是 1.5.11 之前读数滞后的原因。
 CHARGE_REFRESH_MS = 30_000
+# WOB/Rainy75 因打字让位后的指数退避重试间隔（毫秒），避免每 15 秒反复打断输入
+_WOB_RETRY_DELAYS = (30_000, 60_000, 120_000)
+
+# Windows 系统事件：USB 设备变更 / 休眠唤醒
+_WM_POWERBROADCAST = 0x0218
+_WM_DEVICECHANGE = 0x0219
+_DBT_DEVNODES_CHANGED = 0x0007
+_DBT_DEVICEARRIVAL = 0x8000
+_DBT_DEVICEREMOVECOMPLETE = 0x8004
+_PBT_APMRESUMESUSPEND = 0x0007
+_PBT_APMRESUMEAUTOMATIC = 0x0012
+
+
+class _WIN_MSG(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", wintypes.HWND),
+        ("message", wintypes.UINT),
+        ("wParam", wintypes.WPARAM),
+        ("lParam", wintypes.LPARAM),
+        ("time", wintypes.DWORD),
+        ("pt", wintypes.POINT),
+    ]
+
+
+class _SystemEventFilter(QAbstractNativeEventFilter):
+    """监听 USB 热插拔与系统休眠唤醒，防抖后触发一次刷新。"""
+
+    def __init__(self, on_usb, on_resume):
+        super().__init__()
+        self._on_usb = on_usb
+        self._on_resume = on_resume
+
+    def nativeEventFilter(self, eventType, message):
+        if sys.platform != "win32":
+            return False, 0
+        try:
+            et = bytes(eventType)
+            if et not in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+                return False, 0
+            msg = ctypes.cast(int(message), ctypes.POINTER(_WIN_MSG)).contents
+            if msg.message == _WM_DEVICECHANGE and msg.wParam in (
+                _DBT_DEVNODES_CHANGED, _DBT_DEVICEARRIVAL, _DBT_DEVICEREMOVECOMPLETE,
+            ):
+                self._on_usb()
+            elif msg.message == _WM_POWERBROADCAST and msg.wParam in (
+                _PBT_APMRESUMESUSPEND, _PBT_APMRESUMEAUTOMATIC,
+            ):
+                self._on_resume()
+        except Exception:
+            pass
+        return False, 0
 
 
 class ScanWorker(QThread):
@@ -128,6 +183,7 @@ class TrayApp:
         self._worker.done.connect(self._on_scan_done)
         self._worker.finished.connect(self._on_worker_finished)
         self._wob_retry_armed = False
+        self._wob_retry_step = 0
         # 完整查找（见 _lookup_all）用另一条线程：它跑的是完整诊断，
         # 耗时比普通扫描长，不能借 _worker，否则会和定时刷新抢同一个对象。
         self._lookup: AutoDiagWorker | None = None
@@ -136,6 +192,16 @@ class TrayApp:
         self.timer.setInterval(self.config.interval_ms)
         self.timer.timeout.connect(lambda: self.refresh())
         self.timer.start()
+
+        # USB 插拔 / 休眠唤醒防抖刷新定时器
+        self._event_refresh_timer = QTimer()
+        self._event_refresh_timer.setSingleShot(True)
+        self._event_refresh_timer.timeout.connect(lambda: self.refresh(manual=False))
+        self._win_filter = _SystemEventFilter(
+            on_usb=lambda: self._schedule_event_refresh(2500),
+            on_resume=lambda: self._schedule_event_refresh(4000),
+        )
+        self.app.installNativeEventFilter(self._win_filter)
 
         # Rainy75 读到电量后从这一次重新计时，到点再问。
         # 和上面的全局定时器分开：让路读到的时刻不一定卡在全局那一拍上。
@@ -423,8 +489,13 @@ class TrayApp:
         self._schedule_wob_retry()
         self._schedule_slow_refresh()
 
+    def _schedule_event_refresh(self, delay_ms: int) -> None:
+        """USB 插拔或系统唤醒后延迟触发一次刷新；连续事件自动防抖合并。"""
+        if not self._event_refresh_timer.isActive() or self._event_refresh_timer.remainingTime() < delay_ms:
+            self._event_refresh_timer.start(delay_ms)
+
     def _schedule_slow_refresh(self) -> None:
-        """慢协议读到之后，按设置间隔再问一次。让路期间由 15 秒重试接手。"""
+        """慢协议读到之后，按设置间隔再问一次。让路期间由退避重试接手。"""
         from providers import evision
         self._slow_timer.stop()
         if evision.wob_waiting():
@@ -432,7 +503,8 @@ class TrayApp:
         delay = evision.seconds_until_slow_refresh()
         if delay is None:
             return
-        self._slow_timer.start(max(1, int(delay * 1000)))
+        # 下限 5 秒，杜绝异常边界下退化成 1ms 死循环轰炸接收器
+        self._slow_timer.start(max(5_000, int(delay * 1000)))
 
     def _slow_refresh_fire(self) -> None:
         if self._scanning or self._worker.isRunning():
@@ -441,25 +513,29 @@ class TrayApp:
         self.refresh()
 
     def _schedule_wob_retry(self) -> None:
-        """到点该问、键盘却按着：过一会儿再看松开了没有。
+        """到点该问、键盘却按着：按退避间隔（30s → 60s → 120s）再试。
 
-        一直试到读到为止。读到之后才按设置间隔重新计时。
-        这一轮键盘按着就不发帧。
+        避免在用户连续打字或游戏时每 15 秒就往接收器插一次帧。
+        读到之后重置退避并按设置间隔重新计时。
         """
         from providers import evision
         if not evision.wob_waiting():
             self._wob_retry_armed = False
+            self._wob_retry_step = 0
             return
         if self._wob_retry_armed:
             return
         self._wob_retry_armed = True
-        QTimer.singleShot(15_000, self._wob_retry_fire)
+        idx = min(self._wob_retry_step, len(_WOB_RETRY_DELAYS) - 1)
+        delay_ms = _WOB_RETRY_DELAYS[idx]
+        self._wob_retry_step += 1
+        QTimer.singleShot(delay_ms, self._wob_retry_fire)
 
     def _wob_retry_fire(self) -> None:
         self._wob_retry_armed = False
         if self._scanning or self._worker.isRunning():
             self._wob_retry_armed = True
-            QTimer.singleShot(15_000, self._wob_retry_fire)
+            QTimer.singleShot(30_000, self._wob_retry_fire)
             return
         self.refresh()
 
@@ -525,31 +601,47 @@ class TrayApp:
     def quit(self) -> None:
         self.timer.stop()
         self._slow_timer.stop()
+        self._event_refresh_timer.stop()
+        self.app.removeNativeEventFilter(self._win_filter)
         self.hover.stop()
         self.tray_pulse.stop()
-        # 扫描线程还在跑就别让它被析构：QThread 在运行中被销毁，Qt 会
+        # 扫描或自动查找线程还在跑就别让它被析构：QThread 在运行中被销毁，Qt 会
         # 直接 abort（用户看到的是"退出时闪一下报错"）。等一小会儿，
         # 等不到就结束进程 —— 配置文件早已落盘，没有未保存状态。
-        worker = self._worker
-        if worker is not None and worker.isRunning():
-            worker.wait(1200)
-            if worker.isRunning():
-                self.tray.hide()
-                os._exit(0)
+        for thread in (self._worker, self._lookup):
+            if thread is not None and thread.isRunning():
+                thread.wait(1200)
+                if thread.isRunning():
+                    self.tray.hide()
+                    os._exit(0)
         self.tray.hide()
         self.app.quit()
 
 
-def acquire_single_instance() -> bool:
+def acquire_single_instance(on_wakeup=None) -> bool:
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
     socket = QLocalSocket()
     socket.connectToServer(APP_NAME)
     if socket.waitForConnected(250):
+        socket.write(b"show\n")
+        socket.flush()
+        socket.waitForBytesWritten(200)
         socket.disconnectFromServer()
         return False
     QLocalServer.removeServer(APP_NAME)
     server = QLocalServer()
+    if on_wakeup is not None:
+        def _handle_conn():
+            while server.hasPendingConnections():
+                conn = server.nextPendingConnection()
+                if conn is None:
+                    continue
+                conn.readyRead.connect(conn.readAll)
+                conn.disconnected.connect(conn.deleteLater)
+                conn.disconnectFromServer()
+            on_wakeup()
+        server.newConnection.connect(_handle_conn)
     server.listen(APP_NAME)
     globals()["_instance_server"] = server  # 保活
     return True
@@ -562,11 +654,17 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(QIcon(icons.app_icon(64)))
 
-    if not acquire_single_instance():
-        QMessageBox.information(None, APP_NAME, "程序已在运行，请在任务栏右下角查看。")
+    holder: list[TrayApp] = []
+
+    def _wakeup() -> None:
+        if holder:
+            holder[0].show_card()
+
+    if not acquire_single_instance(on_wakeup=_wakeup):
         return 0
 
     tray_app = TrayApp(app)
+    holder.append(tray_app)
     globals()["_tray_app"] = tray_app
     return app.exec()
 

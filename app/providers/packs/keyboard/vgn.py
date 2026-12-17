@@ -27,16 +27,15 @@ def _is_wob_name(name: str) -> bool:
 def _is_v98(ctx: Ctx) -> bool:
     if ctx.vid != VID or ctx.pid != PID:
         return False
-    # 名字已经说明是 WOB 键盘时，连描述符都不必读，更不能发 V98 的帧。
+    # 名字已经说明是 WOB 键盘、或不含 V98 时，连描述符都不必读，更不能碰句柄。
+    # 「Wireless Gaming Keyboard」是 Rainy75 接收器的产品名，和 V98 同号，不能认。
     if _is_wob_name(ctx.name):
         return False
-    targets = ctx.pick(page_=PAGE, usage_=USAGE)
-    if not any(base.io_lengths(m)[1] >= MIN_OUT for m in targets):
-        return False
     name = (ctx.name or "").upper()
-    # 只有名字里写了 V98 才发这只键盘的帧。
-    # 「Wireless Gaming Keyboard」是 Rainy75 接收器的产品名，和 V98 同号，不能认。
-    return "V98" in name
+    if "V98" not in name:
+        return False
+    targets = ctx.pick(page_=PAGE, usage_=USAGE)
+    return any(base.io_lengths(m)[1] >= MIN_OUT for m in targets)
 
 
 def build_query(length: int) -> bytes:

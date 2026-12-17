@@ -44,6 +44,10 @@ FAST_TIMEOUT = 1.2
 SLOW_WINDOW = 20.0
 # 慢协议重发间隔。上一帧还在转发时不要连发，1.5 秒一班。
 SLOW_RESEND = 1.5
+# 慢协议自动查询前的空闲要求：系统整机空闲 >= 5 秒立即发，否则要求键盘
+# 连续 2.5 秒无按键，避开正常打字的 0.6~1.5 秒字间停顿。
+SLOW_SYSTEM_IDLE = 5.0
+SLOW_KEYBOARD_QUIET = 2.5
 # 快路径两帧之间的间隔。这段时间不发帧，用户可以照常打字。
 FAST_GAP = 0.8
 # 每帧发出前最多为"用户停手"等这么久。等不到就整轮放弃 ——
@@ -73,6 +77,9 @@ SLOW_MISS_LIMIT = 3
 SLOW_PROBE_PER_SCAN = 1
 
 _cache: dict[str, tuple[float, float | None, bool, str]] = {}
+# 失败/休眠后的下次允许重试时间戳。保留旧有效读数时不能丢掉冷却，
+# 否则 seconds_until_slow_refresh() 会算出 0 秒，导致主程序 1ms 后立刻重问。
+_next_retry: dict[str, float] = {}
 # 确认过吃哪套写法：0 = VGN 标准，1 = WOB
 _VARIANT: dict[str, int] = {}
 # 确认走 WOB 那套慢协议的设备（key）
@@ -107,7 +114,8 @@ def seconds_until_slow_refresh() -> float | None:
         cached = _cache.get(key)
         if not cached or cached[1] is None:
             continue
-        remain = cached[0] + _refresh_interval - now
+        due = max(cached[0] + _refresh_interval, _next_retry.get(key, 0.0))
+        remain = due - now
         if soonest is None or remain < soonest:
             soonest = remain
     if soonest is None:
@@ -118,16 +126,18 @@ def seconds_until_slow_refresh() -> float | None:
 def _slow_may_send(force: bool) -> bool:
     """慢查询现在能不能打开设备。
 
-    有键按着就不打开：厂商帧会把还在路上的 key-up 挤掉。鼠标不算，
-    否则人看一眼托盘，这一轮 10 秒就废了，键盘永远不出现在列表里。
-    自动刷新再确认键盘已经松开 0.6 秒。打开之后只要按键，等待循环会
-    立刻关掉设备，不会把剩下的窗口占满。
+    有键按着就不打开：厂商帧会把还在路上的 key-up 挤掉。自动刷新要求
+    整机空闲 >= 5 秒，或键盘连续静默 >= 2.5 秒（鼠标移动不打断），避开
+    打字/游戏中的短停顿。打开之后只要有按键，等待循环会立刻关掉设备。
     """
     if inputidle.keyboard_down():
         return False
     if force:
         return True
-    return inputidle.keyboard_quiet(IDLE_NEED, IDLE_NEED)
+    return inputidle.slow_keyboard_idle(
+        need_system=SLOW_SYSTEM_IDLE,
+        quiet_window=SLOW_KEYBOARD_QUIET,
+    )
 
 
 def _frame(arg: int, inverted: bool) -> list[int]:
@@ -301,10 +311,14 @@ def _await_reply(dev, window: float, frame: list[int] | None = None,
     deadline = time.monotonic() + window
     next_send = time.monotonic() + resend if resend and frame is not None else None
     note = ""
+    if resend:
+        inputidle.clear_keyboard_edges()
     while time.monotonic() < deadline:
-        if resend and inputidle.keyboard_down():
+        if resend and inputidle.keyboard_activity():
             return None, "用户输入中"
         if next_send is not None and time.monotonic() >= next_send:
+            if inputidle.keyboard_activity():
+                return None, "用户输入中"
             next_send = time.monotonic() + resend
             try:
                 dev.write(frame)
@@ -431,10 +445,16 @@ def scan_evision(debug: list | None = None, force: bool = False) -> list[Device]
         else:
             cool = FAIL_COOLDOWN
 
-        if not force and cached and now - cached[0] < cool:
-            level, charging, status = cached[1], cached[2], cached[3]
+        if not force and (
+            (cached and now - cached[0] < cool)
+            or now < _next_retry.get(key, 0.0)
+        ):
+            level, charging, status = (
+                (cached[1], cached[2], cached[3]) if cached else (None, False, "冷却中")
+            )
             if debug is not None:
-                debug.append(f"[Evision] {name} 使用 {int(now - cached[0])}s 前读数")
+                age = int(now - cached[0]) if cached else 0
+                debug.append(f"[Evision] {name} 使用 {age}s 前读数")
         else:
             # 普通设备先走快路径。已经确认过、或产品名就是 WOB 键盘的，
             # 直接一帧慢查询，不再先发会被丢掉的 VGN 帧。
@@ -467,6 +487,7 @@ def scan_evision(debug: list | None = None, force: bool = False) -> list[Device]
                     continue
             elif level is not None:
                 _cache[key] = (now, level, charging, status)
+                _next_retry.pop(key, None)
                 if slow:
                     _SLOW_DEVICES.add(key)
                     _SLOW_MISS.pop(key, None)
@@ -486,8 +507,13 @@ def scan_evision(debug: list | None = None, force: bool = False) -> list[Device]
                     # 从没读到过的键盘：可能只是它关着。冷却压到 3 分钟，
                     # 用户打开键盘后不用等半小时才被认出来。
                     status = "未应答·键盘"
+                retry_wait = (
+                    SLEEP_COOLDOWN if status == "休眠" else KEYBOARD_MISS_COOLDOWN
+                )
+                _next_retry[key] = now + retry_wait
                 if cached:
-                    # 读失败（休眠）沿用上次有效值，同时标注状态
+                    # 读失败（休眠）沿用上次有效值，同时标注状态，
+                    # 但由 _next_retry 挡住冷却期，避免下一拍立刻重问。
                     level, charging = cached[1], cached[2]
                     _cache[key] = (cached[0], cached[1], cached[2], status)
                 else:

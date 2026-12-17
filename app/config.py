@@ -57,9 +57,12 @@ class Config:
 
     def save(self) -> None:
         try:
-            config_path().write_text(
+            target = config_path()
+            tmp = target.with_suffix(".json.tmp")
+            tmp.write_text(
                 json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8"
             )
+            os.replace(tmp, target)
         except Exception:
             pass
 

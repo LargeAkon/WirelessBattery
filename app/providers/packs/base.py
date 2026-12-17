@@ -34,6 +34,29 @@ def deferred() -> bool:
     return bool(getattr(_local, "deferred", False))
 
 
+def begin_scan() -> None:
+    """每轮扫描开始时重置本线程的让位状态。"""
+    _local.deferred = False
+    _local.scan_busy = False
+
+
+def _may_write() -> bool:
+    """发帧/写 Feature 前的统一让位检查。
+
+    本轮里一旦已经有一次写操作因用户持续输入而让位，后续主动写模块
+    直接快速让位（只做一次瞬时判断，不再各等 0.8s 耗光 9 秒预算）；
+    纯被动监听设备不走这里，完全不受影响。
+    """
+    _local.deferred = False
+    limit = 0.0 if getattr(_local, "scan_busy", False) else WRITE_IDLE_LIMIT
+    if not wait_idle(limit=limit):
+        _local.deferred = True
+        _local.scan_busy = True
+        return False
+    _local.scan_busy = False
+    return True
+
+
 def cooled(key: tuple, force: bool) -> bool:
     return (not force) and time.monotonic() < _FAIL.get(key, 0.0)
 
@@ -186,9 +209,7 @@ def write(dev, frame: bytes) -> bool:
     这里宁可这一轮不读，也不打断输入；调用方的 mark_fail 会自动跳过，
     不把让位算成失败。
     """
-    _local.deferred = False
-    if not wait_idle(limit=WRITE_IDLE_LIMIT):
-        _local.deferred = True
+    if not _may_write():
         return False
     try:
         dev.write(bytes(frame))
@@ -216,6 +237,8 @@ def feature_roundtrip(dev, report_id: int, payload: bytes, size: int,
 
     设备普遍要 10~100ms 才把新状态写进 feature 缓冲，读太早会拿到上一条。
     """
+    if not _may_write():
+        return None
     try:
         dev.send_feature_report(bytes([report_id]) + bytes(payload))
     except Exception:

@@ -77,20 +77,61 @@ def keyboard_down() -> bool:
     return False
 
 
+def clear_keyboard_edges() -> None:
+    """清掉 GetAsyncKeyState 的历史按下边沿位（bit 0）。
+
+    在进入慢等待窗口前调用一次，之后再调用 keyboard_activity() 就能
+    捕获两次轮询间隙里发生过的短按，避免快打字漏检。
+    """
+    try:
+        get = ctypes.windll.user32.GetAsyncKeyState
+    except Exception:
+        return
+    for vk in range(0x08, 0xFF):
+        get(vk)
+
+
+def keyboard_activity() -> bool:
+    """当前有键按着，或自上次检测以来有键被按下过（不含鼠标）。"""
+    try:
+        get = ctypes.windll.user32.GetAsyncKeyState
+    except Exception:
+        return False
+    for vk in range(0x08, 0xFF):
+        if get(vk) & 0x8001:
+            return True
+    return False
+
+
 def keyboard_quiet(need: float = IDLE_NEED, limit: float = IDLE_NEED) -> bool:
     """键盘连续松开 need 秒才返回 True。鼠标移动不影响结果。
 
-    看到有键按着就马上返回 False，不等满 limit。
+    看到有键按着（或期间出现短按）就马上返回 False，不等满 limit。
     """
+    clear_keyboard_edges()
     if keyboard_down():
         return False
     quiet_since = time.monotonic()
     deadline = time.monotonic() + limit
     while True:
-        if keyboard_down():
+        if keyboard_activity():
             return False
         if time.monotonic() - quiet_since >= need:
             return True
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.03)
+
+
+def slow_keyboard_idle(need_system: float = 5.0, quiet_window: float = 2.5) -> bool:
+    """慢查询（Rainy75 等）专用的发帧前空闲判定。
+
+    1. 系统整体空闲 >= need_system 秒（默认 5 秒）：直接放行，零等待；
+    2. 否则（用户在动鼠标或刚打完字）：要求键盘连续静默 quiet_window 秒
+       （默认 2.5 秒），期间只要碰到任何键立刻放弃，避免在打字停顿的
+       0.6 秒间隙里往接收器插帧造成高延迟。
+    """
+    gap = idle_seconds()
+    if gap is not None and gap >= need_system:
+        return True
+    return keyboard_quiet(need=quiet_window, limit=quiet_window)

@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Xbox 无线手柄：向系统要四档电量。
+"""Xbox 无线手柄（仅 USB 无线接收器，不读蓝牙）：向系统要四档电量。
 
 不打开 HID，也不发查询帧。Windows 自带 XInput，2.4G 接收器连上之后，
-电量只在这个接口里，而且只有空 / 低 / 中 / 满。有线供电和蓝牙没有电池档，
-这里不列。前面的通道已经读到百分比的同一只接收器，不再加一行。
+电量只在这个接口里，而且只有空 / 低 / 中 / 满。有线供电（0x01）没有电池档；
+蓝牙手柄的 HID 路径已被 hidlist 过滤，这里只认非蓝牙 USB 对应的 XInput 槽位。
+前面的通道已经读到百分比的同一只接收器，不再加一行。
 """
 from __future__ import annotations
 
@@ -86,12 +87,12 @@ def _library():
     return _dll
 
 
-def _user_index(path) -> int | None:
+def _ig_index(path) -> int | None:
+    """从非蓝牙 HID 路径里取出 IG_XX 序号（不限 <= 3，重连后常见 IG_04+）。"""
     match = _IG.search(path_text(path))
     if not match:
         return None
-    index = int(match.group(1))
-    return index if 0 <= index <= 3 else None
+    return int(match.group(1))
 
 
 def _display_name(product: str) -> str:
@@ -118,17 +119,21 @@ def _same_receiver_already_read(phys: str) -> bool:
 
 
 def _faces() -> dict[int, dict]:
-    """XInput 槽位 → 对应的那条非蓝牙 HID。同一槽位有多条时留带名字的手柄接口。"""
+    """非蓝牙 USB 手柄的 IG_XX 序号 → 对应的 HID 条目。
+
+    hid_devices() 已经挡掉 BTHENUM / BTHLE，这里只会留下 USB 有线或 2.4G
+    无线接收器产生的 XInput 兼容 HID。同一 IG_XX 有多条时优先留手柄接口。
+    """
     grouped: dict[int, list[dict]] = {}
     for info in hid_devices():
-        index = _user_index(info.get("path"))
+        index = _ig_index(info.get("path"))
         if index is None:
             continue
         grouped.setdefault(index, []).append(info)
 
     chosen: dict[int, dict] = {}
     for index, members in grouped.items():
-        def rank(info, members=members):
+        def rank(info):
             page = info.get("usage_page") or 0
             use = info.get("usage") or 0
             named = bool((info.get("product_string") or "").strip())
@@ -136,6 +141,41 @@ def _faces() -> dict[int, dict]:
 
         chosen[index] = max(members, key=rank)
     return chosen
+
+
+def _pair_usb_slots(
+    faces: dict[int, dict],
+    slots: dict[int, tuple[int, int]],
+) -> list[tuple[int, dict, tuple[int, int]]]:
+    """把在线的 XInput 槽位（0..3）配对到非蓝牙 USB 手柄接口。
+
+    规则：
+    1. 没有非蓝牙 IG_ 条目时直接返回空，绝不把蓝牙 Xbox 手柄漏进来；
+    2. 槽位号与 IG_XX 恰好一致的优先直连配对（包括有线供电槽位，先把该
+       IG_XX 占掉，避免蓝牙手柄借用有线手柄的 USB 接口名）；
+    3. 其余未配对的槽位，再按序配对到剩余未占用的非蓝牙 IG_ 条目（解决
+       Xbox 2.4G 接收器重连后出现 IG_04 或槽位偏移导致读不到的问题）。
+    """
+    if not faces or not slots:
+        return []
+
+    paired: list[tuple[int, dict, tuple[int, int]]] = []
+    used_ig: set[int] = set()
+    leftover_slots: list[int] = []
+
+    for slot in sorted(slots):
+        if slot in faces:
+            used_ig.add(slot)
+            paired.append((slot, faces[slot], slots[slot]))
+        else:
+            leftover_slots.append(slot)
+
+    free_igs = [ig for ig in sorted(faces) if ig not in used_ig]
+    for slot, ig in zip(leftover_slots, free_igs):
+        paired.append((slot, faces[ig], slots[slot]))
+
+    paired.sort(key=lambda item: item[0])
+    return paired
 
 
 def _battery(lib, index: int) -> tuple[int, int] | None:
@@ -151,14 +191,25 @@ def _battery(lib, index: int) -> tuple[int, int] | None:
 
 def scan_xinput(debug: list | None = None, force: bool = False) -> list[Device]:
     del force  # 这一问不占 HID，没有冷却
+    faces = _faces()
+    if not faces:
+        return []
+
     lib = _library()
     if lib is None:
         if debug is not None:
             debug.append("[XInput] 系统里没有 XInput")
         return []
 
+    # 真正轮询全部 4 个 XInput 槽位，不再假设 dwUserIndex 一定等于 IG_XX
+    slots: dict[int, tuple[int, int]] = {}
+    for index in range(4):
+        reading = _battery(lib, index)
+        if reading is not None:
+            slots[index] = reading
+
     found: list[Device] = []
-    for index, info in sorted(_faces().items()):
+    for index, info, reading in _pair_usb_slots(faces, slots):
         vid = info.get("vendor_id") or 0
         pid = info.get("product_id") or 0
         phys = phys_token(info.get("path"))
@@ -166,11 +217,6 @@ def scan_xinput(debug: list | None = None, force: bool = False) -> list[Device]:
         if _same_receiver_already_read(phys):
             if debug is not None:
                 debug.append(f"[XInput] {vid:04X}:{pid:04X} 已有百分比读数，跳过四档")
-            continue
-        reading = _battery(lib, index)
-        if reading is None:
-            if debug is not None:
-                debug.append(f"[XInput] #{index} {name} 没有电池档")
             continue
         grade = grade_of(*reading)
         if grade is None:

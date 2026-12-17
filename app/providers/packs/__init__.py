@@ -7,7 +7,6 @@ import time
 from model import Device
 from providers import hidlist
 from providers.hidpath import is_bluetooth, phys_token
-from providers.inputidle import wait_idle
 from providers.packs import base, gamepad, headset, keyboard, mouse
 
 # 四个类型的顺序与各自组内顺序，合起来就是全局优先级。
@@ -48,14 +47,10 @@ def scan(debug: list | None = None, force: bool = False) -> list[Device]:
         return []
     infos = hidlist.devices()
 
-    # 厂商帧与按键报文共用一条空中链路：打字中途插帧会把 key-up 挤到命令
-    # 往返之后，用户看到的就是"按下去半天没反应"。用户正在连续输入时整轮
-    # 跳过，比让每个模块各等一次更划算，也避免把 9 秒预算耗在等待上。
-    # 让位不写失败缓存，下一轮刷新照常读。
-    if not wait_idle(limit=SCAN_IDLE_LIMIT):
-        if debug is not None:
-            debug.append("[协议包] 用户正在输入，本轮跳过")
-        return []
+    # 不再在通道入口一刀切跳过：被动监听设备（雷柏、HyperX CF2、狼蛛 G9 等）
+    # 从不往设备写帧，用户动鼠标/打字时照常读；主动写帧设备由 base.write()
+    # 与 feature_roundtrip() 在首次让位后快速跳过，避免耗光 9 秒预算。
+    base.begin_scan()
 
     per_instance: dict[tuple, list[dict]] = {}
     per_vid_pid: dict[tuple, list[dict]] = {}

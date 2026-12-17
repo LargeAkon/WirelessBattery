@@ -384,13 +384,15 @@ def test_wob_does_not_send_while_typing() -> None:
 
     saved_down = inputidle.keyboard_down
     saved_quiet = inputidle.keyboard_quiet
+    saved_idle = inputidle.idle_seconds
     try:
+        inputidle.idle_seconds = lambda: 0.2
         inputidle.keyboard_down = lambda: True
         _check("按键按着不发慢查询", evision._slow_may_send(False) is False)
         _check("按键按着也不为手动刷新占通道", evision._slow_may_send(True) is False)
         inputidle.keyboard_down = lambda: False
         inputidle.keyboard_quiet = lambda need, limit: False
-        _check("键盘还没松开 0.6 秒不问", evision._slow_may_send(False) is False)
+        _check("键盘还没松开 2.5 秒不问", evision._slow_may_send(False) is False)
         _check("手动刷新在键松开后可以问", evision._slow_may_send(True) is True)
         inputidle.keyboard_quiet = lambda need, limit: True
         _check("键盘松开后允许问", evision._slow_may_send(False) is True)
@@ -401,6 +403,7 @@ def test_wob_does_not_send_while_typing() -> None:
     finally:
         inputidle.keyboard_down = saved_down
         inputidle.keyboard_quiet = saved_quiet
+        inputidle.idle_seconds = saved_idle
 
 
 def test_evision_slow_probe() -> None:
@@ -523,7 +526,7 @@ def test_packs_layout() -> None:
 
 def test_xinput_grade() -> None:
     from providers import registry
-    from providers.xinput import grade_of
+    from providers.xinput import _ig_index, _pair_usb_slots, grade_of
 
     _check("xinput 空", grade_of(0xFF, 0) == "空")
     _check("xinput 低", grade_of(0x02, 1) == "低")
@@ -536,6 +539,21 @@ def test_xinput_grade() -> None:
     _check("档位不当成百分比", dev.level is None and dev.percent_text == "中")
     _check("中档格子大约三分之二", abs(dev.fill_level() - 200 / 3) < 0.01)
     _check("XInput 排在最后", registry.CHANNELS[-1].key == "xinput")
+
+    # USB 无线配对与蓝牙隔离测试
+    _check("IG_04 也能解析", _ig_index(b"\\\\?\\HID#VID_045E&PID_02FF&IG_04#7&1") == 4)
+    usb_04 = {4: {"vendor_id": 0x045E, "product_id": 0x02FF, "path": b"IG_04"}}
+    paired = _pair_usb_slots(usb_04, {0: (0x02, 3)})
+    _check("IG_04 重连偏移可配对槽位 0", len(paired) == 1 and paired[0][0] == 0 and paired[0][2] == (0x02, 3))
+
+    # 纯蓝牙手柄：没有非蓝牙 USB IG_ 接口 -> 必须返回空
+    _check("纯蓝牙不漏出", _pair_usb_slots({}, {0: (0x02, 3)}) == [])
+
+    # 有线 USB 在槽位 0 + 蓝牙手柄在槽位 1：有线占住 IG_00，槽位 1 蓝牙不能借用 IG_00
+    usb_00 = {0: {"vendor_id": 0x045E, "product_id": 0x02EA, "path": b"IG_00"}}
+    mixed = _pair_usb_slots(usb_00, {0: (0x01, 3), 1: (0x02, 2)})
+    _check("有线占住 IG_00 不让蓝牙借用",
+           len(mixed) == 1 and mixed[0][0] == 0 and grade_of(*mixed[0][2]) is None)
 
 
 if __name__ == "__main__":

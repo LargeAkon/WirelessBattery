@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Syntax check
+        run: python -m compileall -q app installer tests build.py
+
+      - name: Run protocol tests
+        run: python tools/test_protocols.py
+
+      - name: Run pack tests
+        run: python tools/test_packs.py
+
+      - name: Run reveal UI tests
+        run: python tools/test_reveal.py
+
+      - name: Run installer tests
+        run: python tools/test_install.py
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Run smoke test
+        run: python tools/smoke.py

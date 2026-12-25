@@ -17,12 +17,26 @@ import time
 import uuid
 from pathlib import Path
 
-# 任务栏「^」在不同语言里的无障碍名称。只认这几个，避免误伤自己的提示文字。
+import applog
+
+# 任务栏「^」在不同语言里的无障碍名称。只认这些，避免误伤自己的提示文字。
 _CHEVRON_EXACT = {
     "显示隐藏的图标",
+    "顯示隱藏的圖示",
     "show hidden icons",
     "notification chevron",
 }
+_CHEVRON_CONTAINS = (
+    "隐藏的图标",
+    "隱藏的圖示",
+    "hidden icons",
+    "隠れているインジケーター",
+    "숨겨진 아이콘",
+    "ausgeblendete symbole",
+    "icônes cachées",
+    "iconos ocultos",
+    "скрытые значки",
+)
 
 _UIA = None
 _UIA_FAILED = False
@@ -33,6 +47,7 @@ _CACHE_SEC = 2.0
 _CLSID = "{ff48dba4-60ef-4201-aa87-54103eef594e}"
 _IID = "{30cbe57d-d9d0-452a-ab13-7ac5ac4825ee}"
 _NAME_PROP = 30005
+_AUTOMATION_ID_PROP = 30011
 
 
 def is_overflow_chevron_name(name: str | None) -> bool:
@@ -43,7 +58,14 @@ def is_overflow_chevron_name(name: str | None) -> bool:
     low = text.lower()
     if text in _CHEVRON_EXACT or low in _CHEVRON_EXACT:
         return True
-    return "隐藏的图标" in text or "hidden icons" in low
+    return any(token in text or token in low for token in _CHEVRON_CONTAINS)
+
+
+def _is_overflow_automation_id(auto_id: str | None) -> bool:
+    text = (auto_id or "").strip().lower()
+    if not text:
+        return False
+    return text == "notifyiconoverflowbutton" or "chevron" in text
 
 
 def rect_is_overflow_chevron(rect) -> bool:
@@ -122,7 +144,7 @@ def _promote_key(root, name: str, target: str) -> bool:
 
 
 def _to_physical(x: float, y: float) -> tuple[int, int]:
-    """Qt 逻辑坐标转成 UI Automation 用的物理像素。本机缩放 100% 时两者相同。"""
+    """Qt 逻辑坐标转成 UI Automation 用的物理像素（修正多屏异倍 DPI 换算）。"""
     try:
         from PySide6.QtCore import QPoint
         from PySide6.QtGui import QGuiApplication
@@ -136,8 +158,9 @@ def _to_physical(x: float, y: float) -> tuple[int, int]:
         return int(round(x)), int(round(y))
     dpr = float(screen.devicePixelRatio() or 1.0)
     origin = screen.geometry().topLeft()
-    px = origin.x() * dpr + (x - origin.x()) * dpr
-    py = origin.y() * dpr + (y - origin.y()) * dpr
+    # 屏幕原点在 Qt 多屏坐标下不应再重复乘以 dpr
+    px = origin.x() + (x - origin.x()) * dpr
+    py = origin.y() + (y - origin.y()) * dpr
     return int(round(px)), int(round(py))
 
 
@@ -171,6 +194,13 @@ def _load_com():
     return ctypes, POINTER, WINFUNCTYPE, c_int, c_long, c_void_p, POINT, VARIANT, ole32, oleaut
 
 
+def _is_chevron_at(px: int, py: int) -> bool:
+    for name, auto_id in _props_at(px, py):
+        if _is_overflow_automation_id(auto_id) or is_overflow_chevron_name(name):
+            return True
+    return False
+
+
 def point_is_overflow_chevron(x: float, y: float) -> bool:
     """光标（Qt 逻辑坐标）是不是停在任务栏的「^」上。
 
@@ -179,54 +209,91 @@ def point_is_overflow_chevron(x: float, y: float) -> bool:
     问失败时不当成是。
     """
     px, py = _to_physical(x, y)
-    for name in _names_at(px, py):
-        if is_overflow_chevron_name(name):
-            return True
-    return False
+    return _is_chevron_at(px, py)
+
+
+def cursor_is_overflow_chevron() -> bool:
+    """直接用 Win32 GetCursorPos 获取物理像素坐标判断是否为「^」。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        pt = wintypes.POINT()
+        if not ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+            return False
+        return _is_chevron_at(int(pt.x), int(pt.y))
+    except Exception:
+        return False
 
 
 def _element_name_at(x: int, y: int) -> str | None:
     """屏幕物理坐标上的控件名称。失败返回 None，调用方就当不是「^」。"""
-    names = _names_at(x, y, limit=1)
-    return names[0] if names else None
+    props = _props_at(x, y, limit=1)
+    return props[0][0] if props else None
 
 
 def _names_at(x: int, y: int, limit: int = 6) -> list[str]:
     """从该点的控件往父级走，收集名称。点不中或查询失败返回空列表。"""
-    global _UIA, _UIA_FAILED
-    global _COM
+    return [name for name, _ in _props_at(x, y, limit=limit)]
+
+
+def _props_at(x: int, y: int, limit: int = 6) -> list[tuple[str, str]]:
+    """从该点的控件往父级走，收集 (Name, AutomationId)。"""
+    global _UIA, _UIA_FAILED, _COM
     if sys.platform != "win32" or _UIA_FAILED:
         return []
     try:
         if _COM is None:
             _COM = _load_com()
         com = _COM
-    except Exception:
+    except Exception as exc:
+        applog.get_logger("trayplace").warning("加载 UIA COM 失败: %s", exc)
         _UIA_FAILED = True
         return []
     if _UIA is None:
         _UIA = _create_uia(com)
         if _UIA is None:
+            applog.get_logger("trayplace").warning("初始化 UIA 失败，已禁用溢出箭头探测")
             _UIA_FAILED = True
             return []
-    ctypes, POINT, from_point, read_name, release, parent_of, obj = _UIA
+    ctypes, POINT, from_point, read_prop, release, parent_of, obj, _walker = _UIA
     element = com[5]()  # c_void_p
     hr = from_point(obj, POINT(int(x), int(y)), ctypes.byref(element))
     if hr != 0 or not element.value:
         return []
-    names: list[str] = []
+    out: list[tuple[str, str]] = []
     try:
         for _ in range(limit):
             if element is None or not element.value:
                 break
-            names.append(read_name(element) or "")
+            name = read_prop(element, _NAME_PROP) or ""
+            auto_id = read_prop(element, _AUTOMATION_ID_PROP) or ""
+            out.append((name, auto_id))
             parent = parent_of(element)
             release(element)
             element = parent
-        return names
+        return out
     finally:
         if element is not None and getattr(element, "value", None):
             release(element)
+
+
+def cleanup_uia() -> None:
+    """释放持有的 UIA COM 对象指针，避免退出时泄漏。"""
+    global _UIA
+    if _UIA is None:
+        return
+    try:
+        _ctypes, _POINT, _from_point, _read_prop, release, _parent_of, obj, walker = _UIA
+        if walker is not None and getattr(walker, "value", None):
+            release(walker)
+        if obj is not None and getattr(obj, "value", None):
+            release(obj)
+    except Exception:
+        pass
+    _UIA = None
 
 
 def _create_uia(com):
@@ -252,17 +319,19 @@ def _create_uia(com):
     get_walker = WINFUNCTYPE(c_long, c_void_p, POINTER(c_void_p))(vt[14])
     walker = c_void_p()
     if get_walker(obj, ctypes.byref(walker)) != 0 or not walker.value:
+        # 失败时释放 obj
+        WINFUNCTYPE(c_long, c_void_p)(vt[2])(obj)
         return None
     wvt = ctypes.cast(walker, POINTER(POINTER(c_void_p)))[0]
     get_parent = WINFUNCTYPE(
         c_long, c_void_p, c_void_p, POINTER(c_void_p),
     )(wvt[3])
 
-    def read_name(element):
+    def read_prop(element, prop_id: int):
         evt = ctypes.cast(element, POINTER(POINTER(c_void_p)))[0]
         get_prop = WINFUNCTYPE(c_long, c_void_p, c_int, POINTER(VARIANT))(evt[10])
         var = VARIANT()
-        code = get_prop(element, _NAME_PROP, ctypes.byref(var))
+        code = get_prop(element, prop_id, ctypes.byref(var))
         if code != 0 or var.vt != 8 or not var.val:
             return None
         try:
@@ -281,4 +350,4 @@ def _create_uia(com):
             return None
         return parent
 
-    return ctypes, POINT, from_point, read_name, release, parent_of, obj
+    return ctypes, POINT, from_point, read_prop, release, parent_of, obj, walker

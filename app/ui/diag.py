@@ -103,6 +103,12 @@ class DiagWindow(QWidget):
         self.head.setObjectName("DiagTitle")
         head.addWidget(self.head, 0, Qt.AlignVCenter)
         head.addStretch(1)
+        self.manage_btn = QPushButton("已添加管理")
+        self.manage_btn.setObjectName("Link")
+        self.manage_btn.setCursor(Qt.PointingHandCursor)
+        self.manage_btn.setFixedHeight(24)
+        self.manage_btn.clicked.connect(self._open_manage)
+        head.addWidget(self.manage_btn, 0, Qt.AlignVCenter)
         self.add_btn = QPushButton("添加设备")
         self.add_btn.setObjectName("Link")
         self.add_btn.setCursor(Qt.PointingHandCursor)
@@ -194,6 +200,7 @@ class DiagWindow(QWidget):
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self.btn.setEnabled(not busy)
         self.btn.setText("正在识别…" if busy else "自动查找设备")
+        self.manage_btn.setEnabled(not busy)
         self.add_btn.setEnabled(not busy)
         self.export_btn.setEnabled(not busy)
         self.bar.setVisible(busy)
@@ -286,6 +293,16 @@ class DiagWindow(QWidget):
         self.rule_changed.emit()
 
     # ---------------- 添加设备 ----------------
+    def _open_manage(self) -> None:
+        if self.busy:
+            return
+        from ui.device_edit import ExternalProfilesDialog
+
+        window = ExternalProfilesDialog(self)
+        window.changed.connect(lambda: self._run("refresh"))
+        window.setAttribute(Qt.WA_DeleteOnClose, True)
+        window.exec()
+
     def _open_add(self) -> None:
         if self.busy:
             return

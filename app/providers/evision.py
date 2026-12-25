@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import threading
 import time
 
 try:
@@ -89,6 +90,16 @@ _SLOW_MISS: dict[str, int] = {}
 # 这一轮看见了 Rainy75 / 慢键盘，但因为用户正在输入没发帧，电量还是空的。
 # 主程序过一会儿再扫一次；扫的时候仍然不发帧，直到真的停手。
 _wob_waiting = False
+# 程序退出时的协作取消事件：避免退出时仍卡在 Rainy75 的 20 秒慢等待里
+_SHUTDOWN = threading.Event()
+
+
+def request_stop() -> None:
+    _SHUTDOWN.set()
+
+
+def clear_stop() -> None:
+    _SHUTDOWN.clear()
 
 
 def wob_waiting() -> bool:
@@ -314,6 +325,8 @@ def _await_reply(dev, window: float, frame: list[int] | None = None,
     if resend:
         inputidle.clear_keyboard_edges()
     while time.monotonic() < deadline:
+        if _SHUTDOWN.is_set():
+            return None, "已取消"
         if resend and inputidle.keyboard_activity():
             return None, "用户输入中"
         if next_send is not None and time.monotonic() >= next_send:
@@ -413,6 +426,8 @@ def scan_evision(debug: list | None = None, force: bool = False) -> list[Device]
     slow_probes = 0
 
     for info in _endpoints():
+        if _SHUTDOWN.is_set():
+            break
         vid, pid = info["_vid_pid"]
         phys = info.get("_phys") or ""
         # 协议包已经读到这只接收器时，不再发第二套查询。

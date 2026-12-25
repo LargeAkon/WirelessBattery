@@ -6,7 +6,7 @@ import time
 
 from model import Device
 from providers import hidlist
-from providers.hidpath import is_bluetooth, phys_token
+from providers.hidpath import instance_key, is_bluetooth, product_name
 from providers.packs import base, gamepad, headset, keyboard, mouse
 
 # 四个类型的顺序与各自组内顺序，合起来就是全局优先级。
@@ -22,24 +22,11 @@ SCAN_IDLE_LIMIT = 0.8
 
 
 def _instance(path) -> str:
-    token = phys_token(path)
-    if "&" in token:
-        return token.rsplit("&", 1)[0]
-    return token
+    return instance_key(path)
 
 
 def _name_of(members: list[dict], vid: int, pid: int) -> str:
-    generic = ("usb receiver", "2.4g receiver", "2.4g dongle", "wireless receiver",
-               "receiver", "dongle", "hid-compliant", "usb 输入设备")
-    for info in members:
-        product = (info.get("product_string") or "").strip()
-        if product and not any(w in product.lower() for w in generic):
-            return product
-    for info in members:
-        product = (info.get("product_string") or "").strip()
-        if product:
-            return product
-    return f"无线设备 {vid:04X}:{pid:04X}"
+    return product_name(members, vid, pid, append_vid_pid_on_generic=False)
 
 
 def scan(debug: list | None = None, force: bool = False) -> list[Device]:

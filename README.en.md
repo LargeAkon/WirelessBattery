@@ -155,11 +155,11 @@ The first launch runs a full lookup. Later refreshes only read devices already r
 | Menu | What it does |
 |---|---|
 | 立即刷新 | Re-read devices already recognized |
-| 打开设置 | Interval, theme, acrylic, hover, start with Windows |
-| 设备诊断 | Find devices, add one, export a report |
+| 打开设置 | Interval, theme, tray icon tone (auto / dark / light), acrylic, hover, start with Windows |
+| 设备诊断 | Find devices, add one, manage added profiles, export a report |
 | 退出 | Quit |
 
-Click a device on the card to change its type or display name.
+Click a device on the card to change its type or display name, or reset to default. Currently the application UI is in Simplified Chinese.
 
 ---
 
@@ -172,7 +172,7 @@ Click a device on the card to change its type or display name.
 
 You can also download the source and hand the report to an AI to add the device in the same pack layout.
 
-No network, no update check, no telemetry. Settings stay in `%APPDATA%\WirelessBattery\config.json`. A report is written to the desktop only when you export it.
+No network, no update check, no telemetry. Settings stay in `%APPDATA%\WirelessBattery\config.json`, logs in `%APPDATA%\WirelessBattery\logs\app.log`. A report is written to the desktop only when you export it.
 
 ---
 

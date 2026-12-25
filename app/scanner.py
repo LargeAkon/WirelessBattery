@@ -6,8 +6,10 @@
 """
 from __future__ import annotations
 
+import threading
 import time
 
+import applog
 from config import Config
 from model import UNKNOWN, Device
 from providers import hidlist, registry
@@ -22,14 +24,17 @@ class Scanner:
     # 缓存每轮都从空开始 —— 下面"连续失败 3 次且超过保留时长才移除"的容错
     # 就永远不成立，设备一休眠就直接从列表里消失。
     _cache: dict[str, tuple[Device, int, float]] = {}
+    _cache_lock = threading.Lock()
 
     def __init__(self, config: Config):
         self.config = config
 
     def scan(self, with_debug: bool = False,
-             force: bool = False) -> tuple[list[Device], list[str]]:
+             force: bool = False,
+             stop: threading.Event | None = None) -> tuple[list[Device], list[str]]:
         debug: list[str] = []
         found: list[Device] = []
+        logger = applog.get_logger("scanner")
 
         # 通道在这一条扫描线程上按顺序读完。hidapi 自己有全局锁，
         # 再开工人线程也不会同时读到设备，只是多占几块线程栈。
@@ -38,13 +43,18 @@ class Scanner:
         # Rainy75 的自动读取跟设置里的刷新间隔走，不写死 30 分钟。
         from providers import evision
         evision.set_refresh_interval(self.config.interval_minutes * 60)
-        with hidlist.shared():
+        with hidlist.scan_lock(), hidlist.shared():
             for channel in registry.CHANNELS:
+                if stop is not None and stop.is_set():
+                    if with_debug:
+                        debug.append("[扫描] 收到停止信号，提前结束")
+                    break
                 local = [] if with_debug else None
                 batch: list[Device] = []
                 try:
                     batch = channel.run(local, force) or []
                 except Exception as exc:
+                    logger.warning("通道 %s 异常: %s", channel.label, exc)
                     if local is not None:
                         local.append(f"[{channel.label}] 通道异常: {exc}")
                 for device in batch:
@@ -80,29 +90,30 @@ class Scanner:
         seen_names: set[str] = set()
         current_keys = {d.key for d in merged}
         now = time.monotonic()
-        for device in merged:
-            self._cache[device.key] = (device, 0, now)
-            alive.append(device)
-            seen_names.add((device.name or "").lower())
-        for key, (device, miss, last_ok) in list(self._cache.items()):
-            if key in current_keys:
-                continue
-            miss += 1
-            stale = (now - last_ok) > registry.keep_seconds(device)
-            if miss >= MAX_MISS and stale:
-                self._cache.pop(key, None)
-                continue
-            name_key = (device.name or "").lower()
-            if name_key in seen_names:
-                self._cache.pop(key, None)
-                continue
-            # 标记成"超时"：界面上要能看出这是上次的读数，不是刚读到的
-            raw = dict(device.raw or {})
-            raw["state"] = "超时"
-            device.raw = raw
-            self._cache[key] = (device, miss, last_ok)
-            alive.append(device)
-            seen_names.add(name_key)
+        with self._cache_lock:
+            for device in merged:
+                self._cache[device.key] = (device, 0, now)
+                alive.append(device)
+                seen_names.add((device.name or "").lower())
+            for key, (device, miss, last_ok) in list(self._cache.items()):
+                if key in current_keys:
+                    continue
+                miss += 1
+                stale = (now - last_ok) > registry.keep_seconds(device)
+                if miss >= MAX_MISS and stale:
+                    self._cache.pop(key, None)
+                    continue
+                name_key = (device.name or "").lower()
+                if name_key in seen_names:
+                    self._cache.pop(key, None)
+                    continue
+                # 标记成"超时"：界面上要能看出这是上次的读数，不是刚读到的
+                raw = dict(device.raw or {})
+                raw["state"] = "超时"
+                device.raw = raw
+                self._cache[key] = (device, miss, last_ok)
+                alive.append(device)
+                seen_names.add(name_key)
 
         alive.sort(key=lambda d: d.sort_key())
         return alive, debug
@@ -179,6 +190,10 @@ class Scanner:
         overrides = self.config.get("overrides") or {}
         for device in devices:
             ov = overrides.get(device.key) or {}
+            if not ov and device.key.startswith("added:"):
+                # 兼容旧版 remember() 写入的 profile: 前缀 override
+                legacy_key = "profile:" + device.key[len("added:"):]
+                ov = overrides.get(legacy_key) or {}
             if not ov:
                 # 兼容：按名称匹配的偏好
                 for _, entry in overrides.items():

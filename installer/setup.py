@@ -9,7 +9,6 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 import io
-import json
 import lzma
 import os
 import shutil
@@ -20,6 +19,10 @@ import time
 import winreg
 from pathlib import Path
 
+_APP_DIR = Path(__file__).resolve().parent.parent / "app"
+if _APP_DIR.exists() and str(_APP_DIR) not in sys.path:
+    sys.path.insert(0, str(_APP_DIR))
+
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import (
@@ -27,13 +30,21 @@ from PySide6.QtWidgets import (
     QLineEdit, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget,
 )
 
-APP_NAME = "WirelessBattery"
-DISPLAY_NAME = "外设电量"
-VERSION = "1.5.47"
-PUBLISHER = "Local"
-EXE_NAME = "WirelessBattery.exe"
-RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\WirelessBattery"
+from uninstall_helper import (
+    EXE_NAME,
+    RUN_KEY,
+    UNINSTALL_KEY,
+    desktop_dir,
+    make_shortcut,
+    remove_shortcuts,
+    remove_uninstall_entry,
+    run_key_present,
+    set_run_key,
+    start_menu_programs_dir,
+    uninstall_gui,
+    write_app_config,
+)
+from version import APP_NAME, APP_VERSION as VERSION, DISPLAY_NAME, PUBLISHER
 
 # 浅色体系：白纸面 + 黑墨，与软件浅色主题同一套色
 BG = "#FFFFFF"
@@ -79,79 +90,8 @@ def default_dir() -> Path:
     return Path(base) / "Programs" / APP_NAME
 
 
-# ---------------- 快捷方式 / 注册表 ----------------
-def make_shortcut(link: Path, target: Path, workdir: Path) -> bool:
-    script = (
-        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{link}');"
-        "$s.TargetPath='{target}';$s.WorkingDirectory='{work}';"
-        "$s.IconLocation='{target},0';$s.Save()"
-    ).format(link=link, target=target, work=workdir)
-    try:
-        subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-            capture_output=True, timeout=25, creationflags=0x08000000,
-        )
-        return link.exists()
-    except Exception:
-        return False
-
-
-def set_run_key(enable: bool, exe: Path) -> None:
-    try:
-        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0,
-                                winreg.KEY_SET_VALUE) as k:
-            if enable:
-                winreg.SetValueEx(k, APP_NAME, 0, winreg.REG_SZ, f'"{exe}" --tray')
-            else:
-                try:
-                    winreg.DeleteValue(k, APP_NAME)
-                except FileNotFoundError:
-                    pass
-    except OSError:
-        pass
-
-
-def run_key_present() -> bool:
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
-            winreg.QueryValueEx(k, APP_NAME)
-            return True
-    except OSError:
-        return False
-
-
-def write_app_config(autostart: bool) -> None:
-    """把安装时的选择写进程序配置，程序启动时以此为准。
-
-    之前的问题是：注册表里若有历史自启项，程序启动会读注册表并把
-    界面点亮，看起来"去掉了勾选却还是开着"。现在安装包显式落一份
-    配置，程序启动时反向校正注册表，状态就一定跟着勾选走。
-    """
-    base = os.environ.get("APPDATA") or str(Path.home())
-    folder = Path(base) / APP_NAME
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / "config.json"
-        data: dict = {}
-        if path.exists():
-            try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    data = raw
-            except Exception:
-                data = {}
-        data["autostart"] = bool(autostart)
-        # 清掉"首次查找已完成"的标记：装完第一次启动要重新跑一遍完整查设备。
-        # 升级安装同样适用 —— 换版本后用户第一眼就该看到设备，而不是空卡片。
-        data.pop("first_run_done", None)
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
-                        encoding="utf-8")
-    except Exception:
-        pass
-
-
 def write_uninstall_entry(install_dir: Path, size_kb: int) -> None:
-    uninstaller = install_dir / "uninstall.exe"
+    exe = install_dir / EXE_NAME
     try:
         with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY, 0,
                                 winreg.KEY_SET_VALUE) as k:
@@ -159,22 +99,15 @@ def write_uninstall_entry(install_dir: Path, size_kb: int) -> None:
             winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, VERSION)
             winreg.SetValueEx(k, "Publisher", 0, winreg.REG_SZ, PUBLISHER)
             winreg.SetValueEx(k, "InstallLocation", 0, winreg.REG_SZ, str(install_dir))
-            winreg.SetValueEx(k, "DisplayIcon", 0, winreg.REG_SZ,
-                              str(install_dir / EXE_NAME))
+            winreg.SetValueEx(k, "DisplayIcon", 0, winreg.REG_SZ, str(exe))
+            # 直接复用主程序自带的 PySide6 运行时执行卸载，省掉 42 MB 的独立 uninstall.exe
             winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ,
-                              f'"{uninstaller}" --uninstall')
+                              f'"{exe}" --uninstall')
             winreg.SetValueEx(k, "QuietUninstallString", 0, winreg.REG_SZ,
-                              f'"{uninstaller}" --uninstall --silent')
+                              f'"{exe}" --uninstall --silent')
             winreg.SetValueEx(k, "EstimatedSize", 0, winreg.REG_DWORD, size_kb)
             winreg.SetValueEx(k, "NoModify", 0, winreg.REG_DWORD, 1)
             winreg.SetValueEx(k, "NoRepair", 0, winreg.REG_DWORD, 1)
-    except OSError:
-        pass
-
-
-def remove_uninstall_entry() -> None:
-    try:
-        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY)
     except OSError:
         pass
 
@@ -406,21 +339,17 @@ class InstallWorker(QThread):
             self.progress.emit(82, "创建快捷方式")
             # 清掉上一代程序名的旧快捷方式，避免桌面上两个图标
             for old in (
-                Path(os.environ.get("USERPROFILE", "")) / "Desktop" / "无线外设电量.lnk",
-                Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" /
-                "Start Menu" / "Programs" / "无线外设电量.lnk",
+                desktop_dir() / "无线外设电量.lnk",
+                start_menu_programs_dir() / "无线外设电量.lnk",
             ):
                 try:
                     old.unlink()
                 except Exception:
                     pass
             if self.desktop_link:
-                make_shortcut(Path(os.environ["USERPROFILE"]) / "Desktop" /
-                              f"{DISPLAY_NAME}.lnk", exe, self.target)
+                make_shortcut(desktop_dir() / f"{DISPLAY_NAME}.lnk", exe, self.target)
             if self.start_menu_link:
-                start_menu = (Path(os.environ.get("APPDATA", ""))
-                              / "Microsoft" / "Windows" / "Start Menu" / "Programs")
-                make_shortcut(start_menu / f"{DISPLAY_NAME}.lnk", exe, self.target)
+                make_shortcut(start_menu_programs_dir() / f"{DISPLAY_NAME}.lnk", exe, self.target)
 
             self.progress.emit(90, "写入启动项与配置")
             # 先清掉历史启动项，避免旧安装残留与本次勾选不一致
@@ -429,18 +358,20 @@ class InstallWorker(QThread):
                 set_run_key(True, exe)
             write_app_config(self.autostart)
 
+            # 升级安装时清理旧版本残留的 42 MB 独立 uninstall.exe
+            legacy_uninstaller = self.target / "uninstall.exe"
+            if legacy_uninstaller.exists():
+                try:
+                    legacy_uninstaller.unlink()
+                except Exception:
+                    pass
+
             try:
                 size_kb = sum(f.stat().st_size for f in self.target.rglob("*")
                               if f.is_file()) // 1024
             except Exception:
                 size_kb = 0
             write_uninstall_entry(self.target, size_kb)
-
-            try:
-                if getattr(sys, "frozen", False):
-                    shutil.copy2(sys.executable, self.target / "uninstall.exe")
-            except Exception:
-                pass
 
             self.progress.emit(100, "安装完成")
             self.finished_ok.emit(str(exe))
@@ -741,41 +672,7 @@ class SetupWindow(QWidget):
 # ---------------- 卸载 ----------------
 def uninstall(silent: bool = False) -> int:
     install_dir = Path(sys.executable).resolve().parent
-    set_run_key(False, install_dir / EXE_NAME)
-    write_app_config(False)
-    remove_uninstall_entry()
-
-    for link in (
-        Path(os.environ.get("USERPROFILE", "")) / "Desktop" / f"{DISPLAY_NAME}.lnk",
-        Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" /
-        "Start Menu" / "Programs" / f"{DISPLAY_NAME}.lnk",
-    ):
-        try:
-            link.unlink()
-        except Exception:
-            pass
-
-    subprocess.run(["taskkill", "/f", "/im", EXE_NAME],
-                   capture_output=True, creationflags=0x08000000)
-
-    marker = install_dir / "_uninstall.cmd"
-    try:
-        marker.write_text(
-            "@echo off\r\n"
-            "timeout /t 2 /nobreak >nul\r\n"
-            f'rmdir /s /q "{install_dir}"\r\n'
-            "del /f /q \"%~f0\"\r\n",
-            encoding="mbcs", errors="ignore",
-        )
-        subprocess.Popen(["cmd", "/c", str(marker)],
-                         creationflags=0x08000000)
-    except Exception:
-        shutil.rmtree(install_dir, ignore_errors=True)
-
-    if not silent:
-        QMessageBox.information(None, "卸载完成",
-                                f"{DISPLAY_NAME} 已卸载。")
-    return 0
+    return uninstall_gui(install_dir, silent=silent)
 
 
 def main() -> int:
@@ -784,15 +681,7 @@ def main() -> int:
     apply_light_theme(app)
 
     if "--uninstall" in sys.argv:
-        silent = "--silent" in sys.argv
-        if not silent:
-            if QMessageBox.question(
-                None, "卸载确认",
-                f"确定要卸载 {DISPLAY_NAME} 吗？",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-            ) != QMessageBox.Yes:
-                return 0
-        return uninstall(silent=silent)
+        return uninstall(silent="--silent" in sys.argv)
 
     win = SetupWindow()
     win.show()

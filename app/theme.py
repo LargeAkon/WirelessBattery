@@ -109,24 +109,66 @@ def set_mode(mode: str) -> str:
     return _mode
 
 
-# 托盘图标固定一种配色，不再跟随 Windows 深浅色 / 任务栏明暗。
-# 之前按 SystemUsesLightTheme 取色（浅色任务栏→黑、深色→白），系统一换主题
-# 图标就整体换色，观感很跳；用户明确要求"切深浅色不要改变托盘样式"，
-# 所以这里收敛成常量。
-# 墨色取黑：用户任务栏是浅米色，白图标在上面几乎看不见（已截图证实）。
+# 托盘图标配色模式：自动跟随 Windows 任务栏 / 深色图标（浅色任务栏）/ 浅色图标（深色任务栏）
+TRAY_MODES = ("auto", "dark", "light")
+TRAY_MODE_LABEL = {"auto": "自动", "dark": "深色", "light": "浅色"}
+
+# 浅色任务栏用深黑图标 + 深绿充电条
 TRAY_INK = "#0A0B0C"
-# 浅底上的绿必须压深，亮绿 #43D985 在米色任务栏上会发飘
 TRAY_CHARGE = "#0E9C4A"
+# 深色任务栏用亮白图标 + 亮绿充电条
+TRAY_INK_LIGHT = "#F4F5F7"
+TRAY_CHARGE_LIGHT = "#43D985"
+
+_tray_mode = "auto"
+
+
+def _system_taskbar_is_light() -> bool:
+    """读取 Windows 任务栏明暗偏好。非 Windows 或读取失败时默认 True。"""
+    import sys
+
+    if sys.platform != "win32":
+        return True
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        ) as key:
+            value, _ = winreg.QueryValueEx(key, "SystemUsesLightTheme")
+            return bool(value)
+    except OSError:
+        return True
+
+
+def current_tray_mode() -> str:
+    return _tray_mode
+
+
+def set_tray_mode(mode: str) -> str:
+    global _tray_mode
+    _tray_mode = mode if mode in TRAY_MODES else "auto"
+    return _tray_mode
+
+
+def effective_tray_dark_ink() -> bool:
+    """当前实际是否使用深黑图标。"""
+    if _tray_mode == "dark":
+        return True
+    if _tray_mode == "light":
+        return False
+    return _system_taskbar_is_light()
 
 
 def tray_icon_color() -> str:
-    """托盘图标墨色：固定深黑。"""
-    return TRAY_INK
+    """托盘图标墨色：随 tray_theme 与系统任务栏明暗变化。"""
+    return TRAY_INK if effective_tray_dark_ink() else TRAY_INK_LIGHT
 
 
 def tray_charge_color() -> str:
-    """充电态流动段的绿色：固定深绿。"""
-    return TRAY_CHARGE
+    """充电态流动段的绿色：随 tray_theme 与系统任务栏明暗变化。"""
+    return TRAY_CHARGE if effective_tray_dark_ink() else TRAY_CHARGE_LIGHT
 
 
 def color(css: str):

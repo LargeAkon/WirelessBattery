@@ -19,7 +19,7 @@ import brands
 from model import GAMEPAD, Device, HEADSET, KEYBOARD, MOUSE, UNKNOWN
 from providers import packs, proto
 from providers.hidlist import devices as hid_devices, taken as device_taken
-from providers.hidpath import is_bluetooth, phys_token
+from providers.hidpath import instance_key, is_bluetooth, phys_token, product_name
 from providers.inputidle import wait_idle
 
 # 查询没有得到合法应答时，短时间内不再打开它。手动刷新会绕过。
@@ -64,24 +64,14 @@ def _kind(members: list[dict], name: str) -> str:
 
 
 def _product_name(members: list[dict], vid: int, pid: int) -> str:
-    generic = ("usb receiver", "2.4g receiver", "2.4g dongle", "wireless receiver",
-               "receiver", "dongle", "hid-compliant", "usb 输入设备")
-    for info in members:
-        product = (info.get("product_string") or "").strip()
-        low = product.lower()
-        if product and not any(word in low for word in generic):
-            return product
-    for info in members:
-        product = (info.get("product_string") or "").strip()
-        if product:
-            return f"{product} {vid:04X}:{pid:04X}"
-    return f"无线设备 {vid:04X}:{pid:04X}"
+    return product_name(members, vid, pid, append_vid_pid_on_generic=True)
 
 
 def _open(path):
     dev = hid.device()
     dev.open_path(path)
-    dev.set_nonblocking(True)
+    # 使用阻塞读 + 超时参数，避免 hidapi 在非阻塞模式下忽略超时造成 CPU 忙等
+    dev.set_nonblocking(False)
     return dev
 
 
@@ -104,10 +94,7 @@ def _drain(dev, limit: int = 8) -> None:
 
 def _instance(path) -> str:
     """同一接口上不同集合的共同前缀。最后一段是集合号，去掉之后才能配对。"""
-    token = phys_token(path)
-    if "&" in token:
-        return token.rsplit("&", 1)[0]
-    return token
+    return instance_key(path)
 
 
 def _read_until(dev, seconds: float, parse, size: int = 64):

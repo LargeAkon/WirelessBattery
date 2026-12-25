@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 import theme
 from config import INTERVALS, Config
 from model import Device
+from ui import card_win32
 from ui.glass import ScreenBlur
 from ui.glasscard import GlassCard
 from ui.reveal import RevealOverlay
@@ -39,7 +40,7 @@ SHADOW_GAP = 20     # 卡片底边离托盘图标的距离
 # 170 多像素、顶边跑到旧底图之外；底图盖不满卡片时 ScreenBlur.paint 会
 # 直接返回 False，材质静默退回实底 —— 就是"刚装好第一次点毛玻璃没反应，
 # 关掉重开才正常"。所以上方多留 240px，左右与下方各 90px 够模糊化边。
-BACKDROP_TOP = 240
+BACKDROP_TOP = 300
 BACKDROP_SIDE = 90
 # 浅色霜化薄，背后窗口的矩形边会透出来，模糊要下得更重才化得开。
 # 深色材质本身就压得住，用 glass.py 里的默认值即可。
@@ -78,30 +79,6 @@ def tray_rect_ok(rect: QRect | None) -> bool:
     return rect.width() <= TRAY_MAX and rect.height() <= TRAY_MAX
 
 
-def _windows_api():
-    """user32 / kernel32。延迟导入，模块加载时不碰 Win32。"""
-    return ctypes.windll.user32, ctypes.windll.kernel32
-
-
-# 换肤会重刷顶层窗口样式。Windows 11 趁机把标题栏补回去：最小化、最大化、关闭。
-# 卡片无边框且客户区全透明，屏幕上就只剩这三个图标；这次重刷还常把窗口
-# 丢到屏幕正中（和 WM_DPICHANGED 的"建议矩形"是同一类落位）。
-_CAPTION_MASK = (
-    0x00C00000  # WS_CAPTION
-    | 0x00040000  # WS_THICKFRAME
-    | 0x00080000  # WS_SYSMENU
-    | 0x00020000  # WS_MINIMIZEBOX
-    | 0x00010000  # WS_MAXIMIZEBOX
-)
-_WM_STYLECHANGING = 0x007C
-_WM_NCCALCSIZE = 0x0083
-_GWL_STYLE_WPARAM = 0xFFFFFFF0  # (DWORD)GWL_STYLE
-
-
-class _STYLESTRUCT(ctypes.Structure):
-    _fields_ = (("styleOld", ctypes.c_uint), ("styleNew", ctypes.c_uint))
-
-
 class CardWindow(QWidget):
     refresh_requested = Signal()
     # 空态里的「自动查找设备」：跑完整查找（枚举端点 + 归因），
@@ -110,7 +87,9 @@ class CardWindow(QWidget):
     interval_changed = Signal(int)
     autostart_changed = Signal(bool)
     theme_changed = Signal(str)
+    tray_theme_changed = Signal(str)
     hover_changed = Signal(bool)
+    device_edited = Signal()
     diag_requested = Signal()
 
     def __init__(self, config: Config):
@@ -280,6 +259,7 @@ class CardWindow(QWidget):
     def showEvent(self, ev) -> None:  # noqa: N802
         super().showEvent(ev)
         self._anchor_watch.start()
+        card_win32.suppress_native_caption(self)
 
     def hideEvent(self, ev) -> None:  # noqa: N802
         self._anchor_watch.stop()
@@ -367,6 +347,16 @@ class CardWindow(QWidget):
         )
         lay.addLayout(block)
         self._sync_theme_chips()
+
+        self._tray_theme_chips: dict[str, ChipButton] = {}
+        self._tray_theme_group = QButtonGroup(page)
+        self._tray_theme_group.setExclusive(True)
+        block, _ = self._chip_block(
+            "托盘图标", [(m, theme.TRAY_MODE_LABEL[m]) for m in theme.TRAY_MODES],
+            self._pick_tray_theme, self._tray_theme_chips, group=self._tray_theme_group,
+        )
+        lay.addLayout(block)
+        self._sync_tray_theme_chips()
 
         self.glass_switch = self._switch_row(
             lay, "毛玻璃", bool(self.config.get("glass")), self._on_glass,
@@ -472,6 +462,20 @@ class CardWindow(QWidget):
     def _sync_theme_chips(self) -> None:
         current = theme.current_mode()
         for mode, btn in self._theme_chips.items():
+            btn.setChecked(mode == current)
+
+    def _pick_tray_theme(self, mode: str) -> None:
+        self._sync_tray_theme_chips()
+        if mode == theme.current_tray_mode():
+            return
+        theme.set_tray_mode(mode)
+        self._sync_tray_theme_chips()
+        self.config.set("tray_theme", mode)
+        self.tray_theme_changed.emit(mode)
+
+    def _sync_tray_theme_chips(self) -> None:
+        current = theme.current_tray_mode()
+        for mode, btn in self._tray_theme_chips.items():
             btn.setChecked(mode == current)
 
     def _on_hover(self, checked: bool) -> None:
@@ -615,90 +619,15 @@ class CardWindow(QWidget):
         self.adjustSize()
 
     # ---------------- 无边框 ----------------
-    def showEvent(self, ev) -> None:  # noqa: N802
-        super().showEvent(ev)
-        self._suppress_native_caption()
-
     def nativeEvent(self, eventType, message):  # noqa: N802
-        """换肤重刷样式时，不许 Windows 把标题栏按钮装回来。
-
-        客户区保持整窗大小，标题栏没有可画的位置；样式正在改的那一下
-        也把最小化、最大化、关闭这几位清掉。诊断窗口是普通窗口，不走这里。
-        """
-        if sys.platform == "win32" and message:
-            try:
-                name = bytes(eventType)
-            except Exception:
-                name = b""
-            if name == b"windows_generic_MSG":
-                try:
-                    msg = ctypes.wintypes.MSG.from_address(int(message))
-                    if msg.message == _WM_NCCALCSIZE and msg.wParam:
-                        return True, 0
-                    if (
-                        msg.message == _WM_STYLECHANGING
-                        and (int(msg.wParam) & 0xFFFFFFFF) == _GWL_STYLE_WPARAM
-                        and msg.lParam
-                    ):
-                        bits = ctypes.sizeof(ctypes.c_void_p) * 8
-                        addr = int(msg.lParam) & ((1 << bits) - 1)
-                        style = _STYLESTRUCT.from_address(addr)
-                        style.styleNew = (int(style.styleNew) & ~_CAPTION_MASK) & 0xFFFFFFFF
-                except Exception:
-                    pass
+        """换肤重刷样式时，不许 Windows 把标题栏按钮装回来。"""
+        handled = card_win32.handle_frameless_native_event(eventType, message)
+        if handled is not None:
+            return handled
         return super().nativeEvent(eventType, message)
 
     def _suppress_native_caption(self) -> None:
-        """摘掉已经补上的标题栏，并让 DWM 不要再画非客户区。"""
-        if sys.platform != "win32":
-            return
-        try:
-            hwnd = int(self.winId())
-        except Exception:
-            return
-        if not hwnd:
-            return
-        try:
-            user32 = ctypes.windll.user32
-            if ctypes.sizeof(ctypes.c_void_p) == 8:
-                get_long = user32.GetWindowLongPtrW
-                set_long = user32.SetWindowLongPtrW
-                get_long.restype = ctypes.c_ssize_t
-                set_long.restype = ctypes.c_ssize_t
-                long_type = ctypes.c_ssize_t
-            else:
-                get_long = user32.GetWindowLongW
-                set_long = user32.SetWindowLongW
-                get_long.restype = ctypes.c_long
-                set_long.restype = ctypes.c_long
-                long_type = ctypes.c_long
-            get_long.argtypes = [ctypes.c_void_p, ctypes.c_int]
-            set_long.argtypes = [ctypes.c_void_p, ctypes.c_int, long_type]
-            style = int(get_long(hwnd, -16)) & 0xFFFFFFFF
-            cleared = style & ~_CAPTION_MASK
-            if cleared != style:
-                set_long(hwnd, -16, cleared)
-                user32.SetWindowPos.argtypes = [
-                    ctypes.c_void_p, ctypes.c_void_p,
-                    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                    ctypes.c_uint,
-                ]
-                user32.SetWindowPos.restype = ctypes.c_int
-                user32.SetWindowPos(
-                    hwnd, 0, 0, 0, 0, 0,
-                    0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020,
-                )
-            policy = ctypes.c_int(1)  # DWMNCRP_DISABLED
-            dwmapi = ctypes.windll.dwmapi
-            dwmapi.DwmSetWindowAttribute.argtypes = [
-                ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint,
-            ]
-            dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
-            dwmapi.DwmSetWindowAttribute(
-                hwnd, 2, ctypes.byref(policy), ctypes.sizeof(policy),
-            )
-        except Exception:
-            pass
+        card_win32.suppress_native_caption(self)
 
     def _bind_label(self, label: QLabel, role: str) -> None:
         style_label(label, role)
@@ -725,7 +654,9 @@ class CardWindow(QWidget):
             self.diag_btn.update()
             self._suppress_native_caption()
             self._sync_theme_chips()
-            for btn in (*self._chips.values(), *self._theme_chips.values()):
+            self._sync_tray_theme_chips()
+            for btn in (*self._chips.values(), *self._theme_chips.values(),
+                        *self._tray_theme_chips.values()):
                 btn.update()
             for row in self._rows.values():
                 row.tile.update()
@@ -931,6 +862,7 @@ class CardWindow(QWidget):
                 # 先挂到列表页上再构建。不传 parent 的话，构造过程里这行
                 # 是个顶层窗口，一量设备名字宽就会带着标题栏按钮出现在屏幕上。
                 row = DeviceRow(device, animate=animate, parent=self.list_page)
+                row.clicked.connect(self._edit_device)
                 self._rows[device.key] = row
             else:
                 row.apply(device, animate=animate)
@@ -989,12 +921,38 @@ class CardWindow(QWidget):
         switch.set_knob(1.0 if on else 0.0)
         switch.blockSignals(False)
 
+    def _edit_device(self, device: Device) -> None:
+        """点击设备行弹出编辑窗口，支持修改显示名与设备类型。"""
+        from ui.device_edit import DeviceEditDialog
+
+        override = self.config.override_for(device.key)
+        if not override and device.key.startswith("added:"):
+            override = self.config.override_for("profile:" + device.key[len("added:"):])
+        prev = self._suppress_hide
+        self._suppress_hide = True
+        try:
+            dlg = DeviceEditDialog(device, override, parent=self)
+            if dlg.exec():
+                if dlg.action == "reset":
+                    self.config.clear_override(device.key)
+                    self.device_edited.emit()
+                elif dlg.action == "save":
+                    self.config.set_override(
+                        device.key,
+                        dlg.chosen_kind or None,
+                        dlg.chosen_name or None,
+                    )
+                    self.device_edited.emit()
+        finally:
+            self._suppress_hide = prev
+
     def sync_from_config(self) -> None:
         """外部（菜单/注册表）改动后同步控件，不触发回写。"""
         self._syncing = True
         try:
             self._sync_chips()
             self._sync_theme_chips()
+            self._sync_tray_theme_chips()
             glass = bool(self.config.get("glass"))
             self.card.set_enabled(glass)
             if glass:
@@ -1083,34 +1041,7 @@ class CardWindow(QWidget):
             self._reposition()
 
     def _force_foreground(self) -> None:
-        """把卡片真正提到前台。
-
-        全屏游戏或别的应用占着前台时，Qt 的 activateWindow() 会被 Windows
-        拒绝（前台锁定）。卡片虽然置顶显示，鼠标点击却仍然落进游戏，
-        表现就是"卡片弹出来了，但点什么都没反应"。这里借前台线程的输入
-        队列把 SetForegroundWindow 发出去 —— 只在用户明确点托盘图标
-        （activate=True）时调用，悬停弹出绝不抢焦点。
-        """
-        try:
-            user32, kernel32 = _windows_api()
-            hwnd = int(self.winId())
-            fg = int(user32.GetForegroundWindow())
-            if fg == hwnd:
-                return
-            tid_fg = int(user32.GetWindowThreadProcessId(fg, None)) if fg else 0
-            tid_me = int(kernel32.GetCurrentThreadId())
-            attached = False
-            if tid_fg and tid_fg != tid_me:
-                attached = bool(user32.AttachThreadInput(tid_me, tid_fg, True))
-            try:
-                user32.BringWindowToTop(hwnd)
-                user32.SetForegroundWindow(hwnd)
-                user32.SetFocus(hwnd)
-            finally:
-                if attached:
-                    user32.AttachThreadInput(tid_me, tid_fg, False)
-        except Exception:
-            pass
+        card_win32.force_foreground(self)
 
     @staticmethod
     def _clamp_x(x: int, w: int, geo) -> int:
@@ -1253,21 +1184,4 @@ class CardWindow(QWidget):
             return False
 
     def _foreground_is_ours(self) -> bool:
-        """原生前台窗口是不是本卡片。
-
-        换肤盖板现在是卡片的子控件，不再单独占一个顶层窗口，所以前台
-        只可能是卡片自己 —— 早先那种"盖板一出现就给卡片补一个假失活"
-        的来源也随之消失。这里仍然直接问系统：Qt 的 isActiveWindow()
-        在无边框工具窗口上有时候会记账记错。
-        """
-        try:
-            user32, _kernel32 = _windows_api()
-            fg = int(user32.GetForegroundWindow())
-        except Exception:
-            return False
-        if not fg:
-            return False                 # 查不到就别当"还是自己"，交给下面按失焦处理
-        try:
-            return fg == int(self.winId())
-        except Exception:
-            return False
+        return card_win32.foreground_is_hwnd(self)

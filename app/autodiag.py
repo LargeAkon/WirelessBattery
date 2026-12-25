@@ -192,7 +192,7 @@ def run(config, progress: Progress | None = None,
         if not devices:
             from scanner import Scanner
             try:
-                devices, debug = Scanner(config).scan(with_debug=True, force=True)
+                devices, debug = Scanner(config).scan(with_debug=True, force=True, stop=stop)
                 result["logs"].extend(debug)
             except Exception as exc:
                 result["logs"].append(f"扫描异常: {type(exc).__name__}: {exc}")
@@ -292,7 +292,8 @@ def detect(receiver: dict, profile_id: str = "") -> dict:
     if not paths:
         return {"ok": False, "level": None, "charging": False, "profile": profile,
                 "text": f"没有可用的接口（协议要 0x{profile['match']['usage_page']:04X} 页面）"}
-    hit = profiles.read(profile, paths)
+    with hidlist.scan_lock():
+        hit = profiles.read(profile, paths)
     if hit["level"] is None:
         return {"ok": False, "level": None, "charging": False, "profile": profile,
                 "text": f"没读到：{hit.get('error') or '设备没有应答'}"}
@@ -389,13 +390,13 @@ def remember(receiver: dict, profile: dict, usage_page: int, usage: int,
     profiles.save_external(profile, *receiver["vid_pid"].split(":"),
                            usage_page=usage_page, usage=usage, label=label)
 
-    # 设备的 key 由通道生成，这里按同样的规则算一遍，改名才能落到这台设备上
+    # 设备的 key 由通道生成，必须与 providers/added.py 保持一致（added: 前缀）
     instance = ""
     for path in receiver.get("paths") or []:
         instance = profiles.device_instance(path)
         break
-    key = f"profile:{profile['id']}:{receiver['vid_pid'].split(':')[0].lower()}:" \
-          f"{receiver['vid_pid'].split(':')[1].lower()}:{instance}"
+    vid_s, pid_s = receiver["vid_pid"].split(":")
+    key = f"added:{profile['id']}:{vid_s.lower()}:{pid_s.lower()}:{instance}"
     return key, label
 
 

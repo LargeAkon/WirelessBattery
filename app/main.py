@@ -6,7 +6,10 @@ import ctypes
 from ctypes import wintypes
 import gc
 import os
+import re
 import sys
+import threading
+import zlib
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
@@ -21,7 +24,9 @@ from PySide6.QtWidgets import (                                               # 
     QApplication, QMenu, QSystemTrayIcon,
 )
 
+import applog                                                                 # noqa: E402
 import theme                                                                  # noqa: E402
+import trayplace                                                              # noqa: E402
 from config import (                                                          # noqa: E402
     APP_NAME, Config, apply_autostart_preference, autostart_enabled, set_autostart,
 )
@@ -42,7 +47,8 @@ CHARGE_REFRESH_MS = 30_000
 # WOB/Rainy75 因打字让位后的指数退避重试间隔（毫秒），避免每 15 秒反复打断输入
 _WOB_RETRY_DELAYS = (30_000, 60_000, 120_000)
 
-# Windows 系统事件：USB 设备变更 / 休眠唤醒
+# Windows 系统事件：USB 设备变更 / 休眠唤醒 / 系统主题变更
+_WM_SETTINGCHANGE = 0x001A
 _WM_POWERBROADCAST = 0x0218
 _WM_DEVICECHANGE = 0x0219
 _DBT_DEVNODES_CHANGED = 0x0007
@@ -64,12 +70,13 @@ class _WIN_MSG(ctypes.Structure):
 
 
 class _SystemEventFilter(QAbstractNativeEventFilter):
-    """监听 USB 热插拔与系统休眠唤醒，防抖后触发一次刷新。"""
+    """监听 USB 热插拔、系统休眠唤醒与系统主题变更，防抖后触发联动。"""
 
-    def __init__(self, on_usb, on_resume):
+    def __init__(self, on_usb, on_resume, on_theme=None):
         super().__init__()
         self._on_usb = on_usb
         self._on_resume = on_resume
+        self._on_theme = on_theme
 
     def nativeEventFilter(self, eventType, message):
         if sys.platform != "win32":
@@ -87,6 +94,8 @@ class _SystemEventFilter(QAbstractNativeEventFilter):
                 _PBT_APMRESUMESUSPEND, _PBT_APMRESUMEAUTOMATIC,
             ):
                 self._on_resume()
+            elif msg.message == _WM_SETTINGCHANGE and self._on_theme is not None:
+                self._on_theme()
         except Exception:
             pass
         return False, 0
@@ -102,13 +111,28 @@ class ScanWorker(QThread):
         self.config = config
         self.with_debug = False
         self.force = False
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
+        try:
+            from providers import evision
+            evision.request_stop()
+        except Exception:
+            pass
 
     def run(self) -> None:
+        self._stop.clear()
         try:
+            from providers import evision
+            evision.clear_stop()
             scanner = Scanner(self.config)
-            devices, debug = scanner.scan(with_debug=self.with_debug, force=self.force)
+            devices, debug = scanner.scan(
+                with_debug=self.with_debug, force=self.force, stop=self._stop,
+            )
             self.done.emit(devices, debug, "")
         except Exception as exc:  # 兜底，避免线程异常吞掉界面更新
+            applog.get_logger("scan").warning("扫描线程异常: %s", exc)
             self.done.emit([], [], f"{type(exc).__name__}: {exc}")
         finally:
             # 这一轮的设备表、枚举结果在本线程上就地收回。
@@ -136,6 +160,7 @@ class TrayApp:
         # 配色先落地。不给 QApplication 套样式表：卡片是无边框透明窗口，
         # 全局样式一换就会把后来加进来的设备行收成带标题栏的窗口。
         theme.set_mode(str(self.config.get("theme") or "dark"))
+        theme.set_tray_mode(str(self.config.get("tray_theme") or "auto"))
         app_font = QFont(theme.FONT)
         app_font.setPixelSize(12)
         app.setFont(app_font)
@@ -165,7 +190,9 @@ class TrayApp:
         self.card.interval_changed.connect(self._on_interval_changed)
         self.card.autostart_changed.connect(self._on_autostart_changed)
         self.card.theme_changed.connect(self._on_theme_changed)
+        self.card.tray_theme_changed.connect(self._on_tray_theme_changed)
         self.card.hover_changed.connect(self._on_hover_changed)
+        self.card.device_edited.connect(self._on_device_edited)
         self.card.diag_requested.connect(self.open_diag)
         self.card.sync_from_config()
 
@@ -197,9 +224,15 @@ class TrayApp:
         self._event_refresh_timer = QTimer()
         self._event_refresh_timer.setSingleShot(True)
         self._event_refresh_timer.timeout.connect(lambda: self.refresh(manual=False))
+        # 系统主题切换防抖定时器（tray_theme == "auto" 时刷新托盘图标）
+        self._theme_timer = QTimer()
+        self._theme_timer.setSingleShot(True)
+        self._theme_timer.setInterval(500)
+        self._theme_timer.timeout.connect(self._on_system_theme_changed)
         self._win_filter = _SystemEventFilter(
             on_usb=lambda: self._schedule_event_refresh(2500),
             on_resume=lambda: self._schedule_event_refresh(4000),
+            on_theme=lambda: self._theme_timer.start(),
         )
         self.app.installNativeEventFilter(self._win_filter)
 
@@ -301,11 +334,15 @@ class TrayApp:
         return icons.tray_icon(dev.fill_level(), ink)
 
     def _update_tray_icon(self) -> None:
-        """按当前设备刷新托盘图标；正在充电就切成绿色流动动画。"""
+        """按当前设备与托盘配色模式刷新托盘图标；正在充电就切成绿色流动动画。"""
         dev = self._tray_device(self.devices)
-        # 只有"电量 / 充电"变化时才重建帧。图标颜色固定，不再跟主题走，
-        # 所以主题切换不需要重建（切主题处仍会重置 key，无害）。
-        key = None if dev is None else (dev.fill_level(), dev.grade, bool(dev.charging))
+        ink = theme.tray_icon_color()
+        charge_ink = theme.tray_charge_color()
+        key = (
+            ink,
+            charge_ink,
+            None if dev is None else (dev.fill_level(), dev.grade, bool(dev.charging)),
+        )
         if key == self._tray_key:
             return
         self._tray_key = key
@@ -315,8 +352,7 @@ class TrayApp:
         self._tray_frame = 0
 
         if dev is not None and dev.charging:
-            self._tray_frames = icons.tray_charge_frames(
-                theme.tray_icon_color(), theme.tray_charge_color(), dev.fill_level())
+            self._tray_frames = icons.tray_charge_frames(ink, charge_ink, dev.fill_level())
             self.tray.setIcon(self._tray_frames[0])
             self.tray_pulse.start()
         else:
@@ -574,6 +610,18 @@ class TrayApp:
                 QSystemTrayIcon.Warning, 5000,
             )
 
+    def _on_tray_theme_changed(self, mode: str) -> None:
+        theme.set_tray_mode(mode)
+        self._update_tray_icon()
+
+    def _on_system_theme_changed(self) -> None:
+        if theme.current_tray_mode() == "auto":
+            self._update_tray_icon()
+
+    def _on_device_edited(self) -> None:
+        """用户编辑或恢复默认设备名称/类型后，立即刷新界面并触发重扫。"""
+        self.refresh(manual=True)
+
     def _on_theme_changed(self, mode: str) -> None:
         theme.set_mode(mode)
         # 不能再 app.setStyleSheet。Qt 会把整棵控件树重刷一遍，藏在列表页里的
@@ -602,34 +650,47 @@ class TrayApp:
         self.timer.stop()
         self._slow_timer.stop()
         self._event_refresh_timer.stop()
+        self._theme_timer.stop()
         self.app.removeNativeEventFilter(self._win_filter)
         self.hover.stop()
         self.tray_pulse.stop()
-        # 扫描或自动查找线程还在跑就别让它被析构：QThread 在运行中被销毁，Qt 会
-        # 直接 abort（用户看到的是"退出时闪一下报错"）。等一小会儿，
-        # 等不到就结束进程 —— 配置文件早已落盘，没有未保存状态。
+        # 先发起协作式停止，再短等线程自然收尾
+        for thread in (self._worker, self._lookup):
+            if thread is not None and thread.isRunning() and hasattr(thread, "stop"):
+                thread.stop()
         for thread in (self._worker, self._lookup):
             if thread is not None and thread.isRunning():
-                thread.wait(1200)
+                thread.wait(1500)
                 if thread.isRunning():
+                    trayplace.cleanup_uia()
                     self.tray.hide()
                     os._exit(0)
+        trayplace.cleanup_uia()
         self.tray.hide()
         self.app.quit()
+
+
+def _instance_pipe_name() -> str:
+    """按当前用户隔离单实例命名管道，避免多用户环境冲突（不引入 hashlib）。"""
+    raw_user = os.environ.get("USERNAME") or os.environ.get("USER") or "default"
+    safe = re.sub(r"[^A-Za-z0-9_-]", "", raw_user)
+    suffix = f"{zlib.crc32(raw_user.encode('utf-8', 'ignore')) & 0xFFFFFFFF:08x}"
+    return f"{APP_NAME}_{safe}_{suffix}" if safe else f"{APP_NAME}_{suffix}"
 
 
 def acquire_single_instance(on_wakeup=None) -> bool:
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
+    pipe_name = _instance_pipe_name()
     socket = QLocalSocket()
-    socket.connectToServer(APP_NAME)
+    socket.connectToServer(pipe_name)
     if socket.waitForConnected(250):
         socket.write(b"show\n")
         socket.flush()
         socket.waitForBytesWritten(200)
         socket.disconnectFromServer()
         return False
-    QLocalServer.removeServer(APP_NAME)
+    QLocalServer.removeServer(pipe_name)
     server = QLocalServer()
     if on_wakeup is not None:
         def _handle_conn():
@@ -642,15 +703,24 @@ def acquire_single_instance(on_wakeup=None) -> bool:
                 conn.disconnectFromServer()
             on_wakeup()
         server.newConnection.connect(_handle_conn)
-    server.listen(APP_NAME)
+    if not server.listen(pipe_name):
+        applog.get_logger("main").warning("单实例管道监听失败: %s", server.errorString())
     globals()["_instance_server"] = server  # 保活
     return True
 
 
 def main() -> int:
+    applog.setup()
     QApplication.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings, True)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+
+    if "--uninstall" in sys.argv:
+        from uninstall_helper import uninstall_gui
+
+        install_dir = Path(sys.executable).resolve().parent
+        return uninstall_gui(install_dir, silent="--silent" in sys.argv)
+
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(QIcon(icons.app_icon(64)))
 

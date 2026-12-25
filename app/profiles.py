@@ -30,7 +30,8 @@ except Exception:  # pragma: no cover
     hid = None
 
 import profiles_data
-from providers.hidpath import is_bluetooth, phys_token
+from providers import hidlist
+from providers.hidpath import instance_key
 
 DEFAULT_TIMEOUT = 4.5
 _ID_OK = set("abcdefghijklmnopqrstuvwxyz0123456789._-")
@@ -371,7 +372,8 @@ def pick_level(values: list[int], how: str) -> int:
 def _open(path):
     dev = hid.device()
     dev.open_path(path)
-    dev.set_nonblocking(True)
+    # 阻塞读 + 超时参数，避免 nonblocking 模式下忽略超时造成单核忙等
+    dev.set_nonblocking(False)
     return dev
 
 
@@ -497,49 +499,50 @@ def read(profile: dict, paths: list, wired: bool = False) -> dict:
     deadline = time.monotonic() + sampling["total_timeout_s"]
     want = sampling["stable_count"]
 
-    for path in paths:
-        if time.monotonic() >= deadline:
-            break
-        try:
-            dev = _open(path)
-        except Exception as exc:
-            result["error"] = f"打开失败: {exc}"
-            continue
-        try:
-            _drain(dev)
-            samples: list[int] = []
-            for _ in range(sampling["attempts"]):
-                if time.monotonic() >= deadline:
-                    break
-                raw = _sample(dev, profile, deadline)
-                if not raw:
-                    if len(samples) < want:
-                        time.sleep(0.05)
-                    continue
-                result["raw"] = raw
-                level, charging = parse_report(profile, raw, wired)
-                if level is None:
-                    if len(samples) < want:
-                        time.sleep(0.05)
-                    continue
-                samples.append(level)
-                result["charging"] = charging
-                if len(samples) >= want:
-                    break
-                time.sleep(0.08)
-            if samples:
-                nonzero = [v for v in samples if v > 0]
-                result["samples"] = samples
-                if not nonzero:
-                    # 全是 0% 视为休眠：真 0% 的设备已经关机了
-                    result["error"] = "设备休眠（应答全为 0）"
-                    result["level"] = None
-                else:
-                    result["level"] = float(pick_level(nonzero, sampling["pick"]))
-                    result["error"] = ""
-                return result
-        finally:
-            _close(dev)
+    with hidlist.scan_lock():
+        for path in paths:
+            if time.monotonic() >= deadline:
+                break
+            try:
+                dev = _open(path)
+            except Exception as exc:
+                result["error"] = f"打开失败: {exc}"
+                continue
+            try:
+                _drain(dev)
+                samples: list[int] = []
+                for _ in range(sampling["attempts"]):
+                    if time.monotonic() >= deadline:
+                        break
+                    raw = _sample(dev, profile, deadline)
+                    if not raw:
+                        if len(samples) < want:
+                            time.sleep(0.05)
+                        continue
+                    result["raw"] = raw
+                    level, charging = parse_report(profile, raw, wired)
+                    if level is None:
+                        if len(samples) < want:
+                            time.sleep(0.05)
+                        continue
+                    samples.append(level)
+                    result["charging"] = charging
+                    if len(samples) >= want:
+                        break
+                    time.sleep(0.08)
+                if samples:
+                    nonzero = [v for v in samples if v > 0]
+                    result["samples"] = samples
+                    if not nonzero:
+                        # 全是 0% 视为休眠：真 0% 的设备已经关机了
+                        result["error"] = "设备休眠（应答全为 0）"
+                        result["level"] = None
+                    else:
+                        result["level"] = float(pick_level(nonzero, sampling["pick"]))
+                        result["error"] = ""
+                    return result
+            finally:
+                _close(dev)
 
     if not result["error"]:
         result["error"] = "没有应答"
@@ -777,19 +780,69 @@ def save_external(profile: dict, vid: str, pid: str, usage_page: int, usage: int
     return path
 
 
+def list_external() -> list[dict]:
+    """列出配置目录 device_profiles/*.json 中用户已添加的外置协议。"""
+    folder = external_dir()
+    out: list[dict] = []
+    try:
+        files = sorted(folder.glob("*.json"))
+    except Exception:
+        return out
+    for path in files:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(raw, dict):
+            continue
+        pid = str(raw.get("id") or path.stem).strip().lower()
+        if not pid or any(ch not in _ID_OK for ch in pid):
+            continue
+        known_ids = raw.get("known_ids") or []
+        vid_pid = ""
+        if known_ids and isinstance(known_ids[0], dict):
+            v = str(known_ids[0].get("vid") or "").upper()
+            p = str(known_ids[0].get("pid") or "").upper()
+            if v and p:
+                vid_pid = f"{v}:{p}"
+            elif v:
+                vid_pid = v
+        out.append({
+            "id": pid,
+            "label": str(raw.get("label") or pid),
+            "vendor": str(raw.get("vendor") or "其他"),
+            "path": str(path),
+            "vid_pid": vid_pid,
+        })
+    return out
+
+
+def delete_external(profile_id: str) -> bool:
+    """安全删除一条用户已添加的外置协议，防止路径穿越。"""
+    pid = (profile_id or "").strip().lower()
+    if not pid or len(pid) > 64 or any(ch not in _ID_OK for ch in pid):
+        return False
+    folder = external_dir().resolve()
+    target = (folder / f"{pid}.json").resolve()
+    if target.parent != folder or not target.is_file():
+        return False
+    try:
+        target.unlink()
+        invalidate()
+        return True
+    except OSError:
+        return False
+
+
 def device_instance(path) -> str:
     """同一只接收器的分组键：去掉末段集合号。"""
-    token = phys_token(path)
-    return token.rsplit("&", 1)[0] if "&" in token else token
-
-
-def unique_bluetooth(infos: list) -> list:
-    return [i for i in infos if not is_bluetooth(i.get("path"))]
+    return instance_key(path)
 
 
 __all__ = [
     "load", "invalidate", "choices", "for_ids", "by_id", "normalize",
-    "read", "probe", "save_external", "order_paths", "parse_report",
+    "read", "probe", "save_external", "list_external", "delete_external",
+    "order_paths", "parse_report",
     "parse_level", "pick_level", "device_instance", "external_dir",
     "parse_model_code", "read_model_code",
 ]

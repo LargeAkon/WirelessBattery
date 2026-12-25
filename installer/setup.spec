@@ -62,7 +62,7 @@ DROP = {
 
 a = Analysis(
     [str(INST / "setup.py")],
-    pathex=[str(INST)],
+    pathex=[str(INST), str(ROOT / "app")],
     binaries=[],
     datas=[
         (str(INST / "payload.tar.xz"), "."),

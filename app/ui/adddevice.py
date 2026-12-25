@@ -27,18 +27,19 @@ from ui.rows import PickRow, clear_layout, scroll_list, setup_dialog
 
 
 class _Worker(QThread):
-    """试读 / 自动探测都要发帧等应答，必须离开 UI 线程。"""
+    """枚举接收器 / 试读 / 自动探测都在后台线程跑，避免阻塞 UI 线程。"""
 
     done = Signal(dict)
     progress = Signal(str)
 
-    def __init__(self, job: str, receiver: dict, profile_id: str = "",
-                 skip: set | None = None, parent=None):
+    def __init__(self, job: str, receiver: dict | None = None, profile_id: str = "",
+                 skip: set | None = None, known: set | None = None, parent=None):
         super().__init__(parent)
         self.job = job
-        self.receiver = receiver
+        self.receiver = receiver or {}
         self.profile_id = profile_id
         self.skip = skip or set()
+        self.known = set(known or ())
         self._stop = threading.Event()
 
     def stop(self) -> None:
@@ -46,7 +47,10 @@ class _Worker(QThread):
 
     def run(self) -> None:
         try:
-            if self.job == "probe":
+            if self.job == "reload":
+                items = autodiag.receivers(self.known)
+                result = {"ok": True, "receivers": items}
+            elif self.job == "probe":
                 result = autodiag.auto_probe(
                     self.receiver,
                     progress=lambda text, _pct: self.progress.emit(text),
@@ -198,10 +202,39 @@ class AddDeviceWindow(QDialog):
         clear_layout(self.list_lay)
         self._rows = []
 
-    def reload(self) -> None:
-        self._receivers = autodiag.receivers(self._known)
+    def reload(self, pending_tip: str = "") -> None:
+        """异步枚举可适配的接收器，不阻塞界面线程。"""
+        if self._worker is not None and self._worker.isRunning():
+            return
+        self._index = -1
+        self._result = None
+        self._clear_rows()
+        loading = QLabel("正在查找接收器…")
+        loading.setObjectName("DiagEmpty")
+        loading.setAlignment(Qt.AlignCenter)
+        self.list_lay.addWidget(loading)
+        self.list_lay.addStretch(1)
+        self.add_btn.setEnabled(False)
+        self.test_btn.setEnabled(False)
+        self.probe_btn.setEnabled(False)
+        if pending_tip:
+            self.tip.setText(pending_tip)
+        else:
+            self.tip.setText("")
+
+        self._pending_tip = pending_tip
+        worker = _Worker("reload", known=self._known, parent=self)
+        worker.done.connect(self._on_done)
+        worker.finished.connect(lambda w=worker: self._on_worker_finished(w))
+        self._worker = worker
+        worker.start()
+
+    def _apply_receivers(self, items: list[dict]) -> None:
+        self._receivers = items
         self._index = -1
         self._clear_rows()
+        pending_tip = getattr(self, "_pending_tip", "")
+        self._pending_tip = ""
 
         if not self._receivers:
             empty = QLabel("没有需要添加的设备")
@@ -209,10 +242,14 @@ class AddDeviceWindow(QDialog):
             empty.setAlignment(Qt.AlignCenter)
             self.list_lay.addWidget(empty)
             self.list_lay.addStretch(1)
-            self.tip.setText("已连接的无线设备都能读到电量")
+            self.tip.setText(pending_tip or "已连接的无线设备都能读到电量")
             self.add_btn.setEnabled(False)
+            self.test_btn.setEnabled(False)
+            self.probe_btn.setEnabled(False)
             return
 
+        self.test_btn.setEnabled(True)
+        self.probe_btn.setEnabled(True)
         for index, receiver in enumerate(self._receivers):
             row = PickRow(receiver["name"], receiver["vid_pid"], receiver.get("kind") or "")
             row.picked.connect(lambda i=index: self.pick(i))
@@ -220,6 +257,8 @@ class AddDeviceWindow(QDialog):
             self._rows.append(row)
         self.list_lay.addStretch(1)
         self.pick(0)
+        if pending_tip:
+            self.tip.setText(pending_tip)
 
     def pick(self, index: int) -> None:
         if not (0 <= index < len(self._receivers)):
@@ -300,6 +339,13 @@ class AddDeviceWindow(QDialog):
             worker.deleteLater()
 
     def _on_done(self, result: dict) -> None:
+        if result.get("job") == "reload":
+            if result.get("ok"):
+                self._apply_receivers(result.get("receivers") or [])
+            else:
+                self._apply_receivers([])
+                self.tip.setText(result.get("text") or "查找接收器失败")
+            return
         self._result = result
         self._set_busy(False)
         self.tip.setText(result.get("text") or "")
@@ -356,9 +402,7 @@ class AddDeviceWindow(QDialog):
         self.added.emit()
         # 加完就把它从"待添加"里去掉，列表不该还挂着刚加过的那台
         self._known.add(receiver["vid_pid"].upper())
-        self.reload()
-        # reload 会重选第一台并清空提示，这里把"已添加"补回去
-        self.tip.setText(f"已添加 · {label}")
+        self.reload(pending_tip=f"已添加 · {label}")
 
     # ---------------- 关闭 ----------------
     def closeEvent(self, event) -> None:  # noqa: N802

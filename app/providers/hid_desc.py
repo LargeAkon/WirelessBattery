@@ -96,7 +96,8 @@ def parse_battery_fields(desc: bytes) -> list[dict]:
         if itype == 2:
             if tag == 0:
                 if size == 4:
-                    local.append((value & 0xFFFF, value >> 16))
+                    # USB HID 规范：4 字节扩展 Usage 高 16 位为 Page，低 16 位为 Usage ID
+                    local.append((value >> 16, value & 0xFFFF))
                 else:
                     local.append((usage_page, value))
             elif tag == 1:

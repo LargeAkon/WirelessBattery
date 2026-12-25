@@ -15,14 +15,35 @@ INSTALLER_DIST = ROOT / "dist"
 
 
 def _py() -> str:
-    """优先当前解释器；没装 PySide6/PyInstaller 时回退到本机 Python312。"""
+    """优先当前解释器；没装 PySide6/PyInstaller 时动态扫描本机 Python 3.x。"""
     import importlib.util
 
     if importlib.util.find_spec("PyInstaller") and importlib.util.find_spec("PySide6"):
         return sys.executable
-    fallback = Path.home() / "AppData/Local/Programs/Python/Python312/python.exe"
-    if fallback.exists():
-        return str(fallback)
+    candidates: list[Path] = []
+    programs = Path.home() / "AppData" / "Local" / "Programs" / "Python"
+    if programs.exists():
+        candidates.extend(sorted(programs.glob("Python3*/python.exe"), reverse=True))
+    for candidate in candidates:
+        probe = subprocess.run(
+            [str(candidate), "-c", "import PyInstaller, PySide6"],
+            capture_output=True,
+            check=False,
+        )
+        if probe.returncode == 0:
+            return str(candidate)
+    # 最后尝试 py 启动器
+    try:
+        out = subprocess.run(
+            ["py", "-3", "-c", "import sys, PyInstaller, PySide6; print(sys.executable)"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if out.returncode == 0 and out.stdout.strip():
+            return out.stdout.strip()
+    except OSError:
+        pass
     raise SystemExit("没有找到装有 PyInstaller 与 PySide6 的 Python 解释器")
 
 

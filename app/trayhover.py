@@ -31,7 +31,7 @@ from PySide6.QtCore import QObject, QRect, QTimer, Signal
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication
 
-from trayplace import point_is_overflow_chevron, rect_is_overflow_chevron
+from trayplace import cursor_is_overflow_chevron, rect_is_overflow_chevron
 from ui.card import tray_rect_ok
 
 # shellapi.h 里 NOTIFYICONDATA 的回调事件码（仅当系统愿意发时才用得上）
@@ -457,8 +457,7 @@ class TrayHover(QObject):
         return (not self._rect.isNull()) and self._rect.contains(QCursor.pos())
 
     def _cursor_on_chevron(self) -> bool:
-        pos = QCursor.pos()
-        return point_is_overflow_chevron(pos.x(), pos.y())
+        return cursor_is_overflow_chevron()
 
     def _show_for_hover(self) -> None:
         if not self._openable():

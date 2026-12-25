@@ -6,7 +6,7 @@ import math
 import time
 
 from PySide6.QtCore import (
-    Property, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer,
+    Property, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal,
 )
 from PySide6.QtGui import (
     QColor, QFont, QFontMetrics, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
@@ -780,13 +780,17 @@ class PercentLabel(QWidget):
 class DeviceRow(QWidget):
     """单个外设一行：图标 + 名称与百分比同线 + 通栏电量条。
 
-    行本身不可点击，所以不做任何 hover 反馈 —— 有反馈反而让人以为能点。
+    点击可编辑显示名与设备类型；hover 高亮通过 paintEvent 自绘，不调用 setStyleSheet。
     """
+
+    clicked = Signal(object)
 
     def __init__(self, device: Device, animate: bool = True, parent=None):
         super().__init__(parent)
         self.device = device
+        self._hover = False
         self.setFixedHeight(44)
+        self.setCursor(Qt.PointingHandCursor)
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -821,6 +825,31 @@ class DeviceRow(QWidget):
         lay.addWidget(block, 1, Qt.AlignVCenter)
 
         self.apply(device, animate)
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton and self.rect().contains(event.pos()):
+            self.clicked.emit(self.device)
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if self._hover:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing, True)
+            p.setPen(Qt.NoPen)
+            p.setBrush(theme.hover_color())
+            p.drawRoundedRect(QRectF(self.rect()), 9, 9)
+            p.end()
+        super().paintEvent(event)
 
     def apply(self, device: Device, animate: bool = True) -> None:
         self.device = device

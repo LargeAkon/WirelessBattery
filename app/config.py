@@ -7,9 +7,9 @@ import os
 import sys
 from pathlib import Path
 
-APP_NAME = "WirelessBattery"
-# 与 installer/setup.py 的 VERSION 保持一致（诊断报告里会写出来，方便对版本）
-APP_VERSION = "1.5.47"
+import applog
+from version import APP_NAME, APP_VERSION
+
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 # 刷新间隔只提供三档
@@ -19,6 +19,7 @@ DEFAULTS = {
     "interval_minutes": 10,     # 刷新间隔：10 / 15 / 20 分钟
     "autostart": False,         # 开机自启（唯一权威来源，启动时同步到注册表）
     "theme": "dark",            # dark / light
+    "tray_theme": "auto",       # auto / dark / light（托盘图标墨色）
     "glass": True,              # 卡片毛玻璃（关掉就是实底卡片）
     "hover": True,              # 鼠标悬停托盘图标自动弹卡片（关掉只认点击）
     # 装完第一次启动有没有跑过完整查找。安装器每次写配置都会清掉它，
@@ -52,8 +53,10 @@ class Config:
                 for k, v in raw.items():
                     if k in DEFAULTS:
                         self.data[k] = v
-        except Exception:
+        except FileNotFoundError:
             pass
+        except Exception as exc:
+            applog.get_logger("config").warning("读取配置失败，已使用默认值: %s", exc)
 
     def save(self) -> None:
         try:
@@ -63,8 +66,8 @@ class Config:
                 json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8"
             )
             os.replace(tmp, target)
-        except Exception:
-            pass
+        except Exception as exc:
+            applog.get_logger("config").warning("保存配置失败: %s", exc)
 
     def get(self, key, default=None):
         return self.data.get(key, DEFAULTS.get(key, default))
@@ -104,6 +107,21 @@ class Config:
             entry["name"] = name
         ov[key] = entry
         self.set("overrides", ov)
+
+    def clear_override(self, key: str) -> None:
+        ov = dict(self.data.get("overrides") or {})
+        changed = False
+        if key in ov:
+            ov.pop(key, None)
+            changed = True
+        # 兼容清理旧版 profile: 前缀残留
+        if key.startswith("added:"):
+            legacy = "profile:" + key[len("added:"):]
+            if legacy in ov:
+                ov.pop(legacy, None)
+                changed = True
+        if changed:
+            self.set("overrides", ov)
 
 
 # ---------------- 开机自启 ----------------
